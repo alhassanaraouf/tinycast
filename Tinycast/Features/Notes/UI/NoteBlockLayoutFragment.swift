@@ -2,6 +2,8 @@ import AppKit
 
 final class NoteBlockLayoutFragment: NSTextLayoutFragment {
     let decoration: NoteBlockDecoration
+    /// For the PDF; on screen `NoteTextView` shows pictures as views of their own.
+    var drawsPictures = false
 
     private static let orderedLabelPadding: CGFloat = 4
     private static let bulletScale: CGFloat = 0.35
@@ -106,20 +108,19 @@ final class NoteBlockLayoutFragment: NSTextLayoutFragment {
         context.restoreGState()
     }
 
-    /// Shrunk to a container that zooming made narrower; a pending picture holds its place.
-    private func draw(_ picture: NotePicture, left: CGFloat, top: CGFloat, in context: CGContext) {
+    /// Shrunk to a container that zooming made narrower.
+    func shownSize(of picture: NotePicture) -> CGSize {
         let scale = min(1, containerWidth / picture.size.width)
-        let rect = CGRect(
-            x: left, y: top, width: picture.size.width * scale, height: picture.size.height * scale)
+        return CGSize(width: picture.size.width * scale, height: picture.size.height * scale)
+    }
+
+    private func draw(_ picture: NotePicture, left: CGFloat, top: CGFloat, in context: CGContext) {
+        guard drawsPictures, let image = picture.image else { return }
+        let rect = CGRect(origin: CGPoint(x: left, y: top), size: shownSize(of: picture))
         context.addPath(
             CGPath(
                 roundedRect: rect, cornerWidth: min(Theme.Radius.menu, rect.width / 2),
                 cornerHeight: min(Theme.Radius.menu, rect.height / 2), transform: nil))
-        guard let image = picture.image else {
-            context.setFillColor(decoration.fill.cgColor)
-            context.fillPath()
-            return
-        }
         context.clip()
         context.translateBy(x: rect.minX, y: rect.maxY)
         context.scaleBy(x: 1, y: -1)

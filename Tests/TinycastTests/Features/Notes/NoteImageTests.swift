@@ -87,17 +87,59 @@ extension NotesSuite {
             #expect(editor.text.string == source)
         }
 
-        @Test(arguments: [(CGImageAlphaInfo.noneSkipLast, "public.jpeg"), (.premultipliedLast, "public.png")])
-        func aHeldPictureIsCompressedAndKeepsItsTransparency(
-            alpha: CGImageAlphaInfo, type: String
-        ) async throws {
+        @Test func aPictureFollowsItsLineAndGoesAwayOffscreen() async throws {
+            let destination = try repository.addImage(.data(ImageFixture.png))
+            let editor = try EditorFixture(rendering: true, id: "Follow.md")
+            editor.coordinator.renderer.images.directory = repository.notesDirectory
+            let after = String(repeating: "after\n", count: 200)
+            editor.install(source: "top\n![](\(destination))\n" + after, id: "Follow.md", epoch: 2)
+            // AppKit lays out an edit on a later turn of the run loop.
+            func shown(until matches: ([NotePictureView]) -> Bool) async throws -> NotePictureView? {
+                for _ in 0..<200 {
+                    editor.window.displayIfNeeded()
+                    let views = editor.text.subviews.compactMap { $0 as? NotePictureView }
+                    if matches(views) { return views.first }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                Issue.record("the pictures never matched")
+                return nil
+            }
+            editor.caret(at: 0)
+            _ = try await shown { $0.count == 1 && $0[0].image == nil }
+            await editor.coordinator.renderer.loadImages()
+            let start = try #require(try await shown { $0.count == 1 && $0[0].image != nil }).frame
+
+            editor.type("one\ntwo\n")
+            let moved = try #require(
+                try await shown { $0.first.map { $0.frame.minY > start.minY + 20 } == true }
+            )
+            .frame
+            #expect(moved.size == start.size)
+
+            editor.text.scroll(CGPoint(x: 0, y: 2000))
+            _ = try await shown { $0.isEmpty }
+            editor.text.scroll(.zero)
+            _ = try await shown { $0.map(\.frame) == [moved] }
+
+            editor.caret(at: try editor.range(of: "![](").location)
+            _ = try await shown { $0.isEmpty }
+        }
+
+        @Test(arguments: [(2000, 960), (300, 300)])
+        func aPictureIsShrunkOutsideTheAppAndKeepsItsTransparency(width: Int, expected: Int) async throws {
             let context = try #require(
                 CGContext(
-                    data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: alpha.rawValue))
-            let compact = await NoteImages.compact(try #require(context.makeImage()))
-            #expect(compact.utType as String? == type)
-            #expect(CGSize(width: compact.width, height: compact.height) == CGSize(width: 300, height: 200))
+                    data: nil, width: width, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let png = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+            let url = files.root.appending(path: "shot.png")
+            try #require(png.representation(using: .png, properties: [:])).write(to: url)
+
+            let image = try #require(await NoteImages.shrunk(url))
+            #expect(image.width == expected)
+            let corner = NSBitmapImageRep(cgImage: image).colorAt(x: 0, y: 0)
+            #expect(corner?.alphaComponent == 0)
         }
 
         @Test(arguments: [

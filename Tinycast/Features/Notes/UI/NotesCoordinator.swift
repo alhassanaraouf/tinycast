@@ -459,8 +459,6 @@ final class NotesCoordinator {
         pendingPresentation = nil
         closeSwitcher(focusEditor: false)
         windowController.hide(restoreFocus: true)
-        // The note holds its own compressed pictures, so the decoded copies can go.
-        ImageThumbnail.purgePreviews()
         Task { await store.flush() }
     }
 

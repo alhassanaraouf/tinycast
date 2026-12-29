@@ -95,7 +95,7 @@ enum ImageThumbnail {
     ) -> Bool {
         if exists(copy) { return true }
         guard !cancelled.flag.withLock({ $0 }), let size = pixelSize(of: url),
-            Int(max(size.width, size.height)) > copy.edge,
+            copy.copiesSmaller || Int(max(size.width, size.height)) > copy.edge,
             let exit = try? process.runObservingExit()
         else { return false }
         // A cancel between the check and the launch found nothing running to terminate.

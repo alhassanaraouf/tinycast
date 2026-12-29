@@ -14,6 +14,7 @@ final class NoteTextView: NSTextView, InjectableTextView {
     /// Tracked here because the window still names this view first responder while it resigns.
     private var isFirstResponder = false
     private var keyObservers: [NotificationToken] = []
+    private var pictureViews: [NotePictureView] = []
 
     private static let checkboxSlop: CGFloat = 3
 
@@ -77,6 +78,41 @@ final class NoteTextView: NSTextView, InjectableTextView {
             return height < limit
         }
         return height + textContainerInset.height * 2
+    }
+
+    override func layout() {
+        super.layout()
+        layoutPictures()
+    }
+
+    /// Views, since one large fill inside a text fragment costs over 100 MB of graphics memory.
+    private func layoutPictures() {
+        var old = pictureViews
+        pictureViews = []
+        if let layout = textLayoutManager, let visible = layout.textViewportLayoutController.viewportRange {
+            layout.enumerateTextLayoutFragments(from: visible.location) { fragment in
+                guard fragment.rangeInElement.location.compare(visible.endLocation) == .orderedAscending
+                else { return false }
+                guard let block = fragment as? NoteBlockLayoutFragment,
+                    case .image(let picture) = block.decoration.shape
+                else { return true }
+                let view: NotePictureView
+                if let index = old.firstIndex(where: { $0.image === picture.image }) {
+                    view = old.remove(at: index)
+                } else {
+                    view = NotePictureView(image: picture.image)
+                    addSubview(view, positioned: .below, relativeTo: nil)
+                }
+                let frame = block.layoutFragmentFrame
+                view.frame = CGRect(
+                    origin: CGPoint(x: textContainerOrigin.x, y: textContainerOrigin.y + frame.minY),
+                    size: block.shownSize(of: picture))
+                view.layer?.backgroundColor = picture.image == nil ? block.decoration.fill.cgColor : nil
+                pictureViews.append(view)
+                return true
+            }
+        }
+        for view in old { view.removeFromSuperview() }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -408,4 +444,26 @@ final class NoteTextView: NSTextView, InjectableTextView {
         super.viewDidChangeEffectiveAppearance()
         editing?.appearanceChanged()
     }
+}
+
+/// One picture, or the fill that holds its place while it loads. Clicks go to the text under it.
+final class NotePictureView: NSView {
+    let image: CGImage?
+
+    init(image: CGImage?) {
+        self.image = image
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.contents = image
+        layer?.cornerRadius = Theme.Radius.menu
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

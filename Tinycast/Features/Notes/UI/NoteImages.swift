@@ -1,15 +1,14 @@
 import AppKit
 import ImageIO
-import UniformTypeIdentifiers
 
-/// The pictures the open note shows, decoded off the main actor and drawn once they arrive.
+/// The pictures the open note shows, shrunk outside the app and shown once they arrive.
 @MainActor
 final class NoteImages {
     /// The narrowest window's text width, so a picture never has to be laid out again on a resize.
     private static let bounds = CGSize(
         width: Theme.Size.noteWindow.width - Theme.Size.noteEditorInset * 2, height: 480)
-    /// `bounds` at 2x. Much more, and ImageIO decodes a large photo at twice the size to get there.
-    private static let maxPixel: CGFloat = 960
+    /// `bounds` at 2x.
+    private nonisolated static let maxPixel = 960
 
     /// Destinations are relative to it, and nothing outside it is ever read.
     var directory: URL? {
@@ -19,8 +18,6 @@ final class NoteImages {
 
     private var pictures: [String: NotePicture] = [:]
     private var loads: [String: Task<Void, Never>] = [:]
-    /// Each load waits for the one before, so a note full of photos decodes one at a time.
-    private var lastLoad: Task<Void, Never>?
 
     isolated deinit {
         for load in loads.values { load.cancel() }
@@ -29,7 +26,6 @@ final class NoteImages {
     func removeAll() {
         for load in loads.values { load.cancel() }
         loads = [:]
-        lastLoad = nil
         pictures = [:]
     }
 
@@ -37,31 +33,17 @@ final class NoteImages {
     func picture(for destination: String) -> NotePicture? {
         if let picture = pictures[destination] { return picture }
         guard let url = fileURL(for: destination) else { return nil }
-        if let image = ImageThumbnail.cached(url, maxPixel: Self.maxPixel) {
-            guard let image = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                return nil
-            }
-            let picture = Self.picture(of: image)
-            pictures[destination] = picture
-            return picture
-        }
         guard let pixels = ImageThumbnail.pixelSize(of: url) else { return nil }
         let placeholder = NotePicture(size: Self.fitted(pixels), image: nil)
         pictures[destination] = placeholder
-        let load = Task { [weak self, lastLoad] in
-            await lastLoad?.value
-            guard !Task.isCancelled,
-                let decoded = await ImageThumbnail.loadAsync(url, maxPixel: Self.maxPixel)?
-                    .cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else { return }
-            let image = await Self.compact(decoded)
-            guard !Task.isCancelled, let self else { return }
+        loads[destination] = Task { [weak self] in
+            guard let image = await Self.shrunk(url), !Task.isCancelled, let self else { return }
             loads[destination] = nil
-            pictures[destination] = Self.picture(of: image)
+            // From the decoded image, since the file's own size ignores a photo's rotation.
+            let size = Self.fitted(CGSize(width: image.width, height: image.height))
+            pictures[destination] = NotePicture(size: size, image: image)
             onLoad?()
         }
-        loads[destination] = load
-        lastLoad = load
         return placeholder
     }
 
@@ -73,27 +55,21 @@ final class NoteImages {
         }
     }
 
-    /// Sized from the decoded image, since the file's own size ignores a photo's rotation.
-    private static func picture(of image: CGImage) -> NotePicture {
-        NotePicture(size: fitted(CGSize(width: image.width, height: image.height)), image: image)
-    }
-
-    /// Holds a picture compressed and decodes it as it is drawn: about 100 KB each, not 3 MB.
+    /// The helper decodes the original, so a large photo never fills this app's memory.
     @concurrent
-    nonisolated static func compact(_ image: CGImage) async -> CGImage {
-        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let type = isOpaque ? UTType.jpeg : .png
-        let data = NSMutableData()
-        guard
-            let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
-        else { return image }
-        CGImageDestinationAddImage(
-            destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        guard CGImageDestinationFinalize(destination),
-            let source = CGImageSourceCreateWithData(data, nil)
-        else { return image }
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        return CGImageSourceCreateImageAtIndex(source, 0, options) ?? image
+    nonisolated static func shrunk(_ url: URL) async -> CGImage? {
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: "NoteImages/\(UUID().uuidString).png")
+        // The mapping outlives the file, so nothing is left on disk to clean up later.
+        defer { try? FileManager.default.removeItem(at: file) }
+        let copy = ImageDerivative(at: file, edge: maxPixel, copiesSmaller: true)
+        guard await ImageThumbnail.makeCopy(copy, of: url, helper: HelperExecutable.clipboard),
+            let data = try? Data(contentsOf: file, options: .alwaysMapped),
+            let source = CGImageSourceCreateWithData(data as CFData, nil)
+        else { return nil }
+        // Decoded only to be shown, so only the mapped file stays behind it.
+        return CGImageSourceCreateImageAtIndex(
+            source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
     }
 
     private func fileURL(for destination: String) -> URL? {

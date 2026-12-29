@@ -303,7 +303,8 @@ list markers in a neutral gray. Vertical
 spacing comes from paragraph styles: overriding the fragment's frame would leave the caret above the
 glyphs. A marker sits on the item's first line of text, not its first line fragment: a first word
 too wide for the line wraps below the hidden marker, leaving the marker a line of almost no height,
-and the checkbox hit test reads the same line. There are no text attachments, overlay controls,
+and the checkbox hit test reads the same line. Pictures are the one exception, as
+[Images](#images) explains. There are no text attachments, overlay controls,
 `NSTextList`, `NSTextTable` or private API.
 
 ### Images
@@ -314,9 +315,14 @@ text. The note listing never enters that folder. **The source stays plain Markdo
 decoration on its line, and the caret's line shows the link like any other raw line.
 
 `NoteImages` reads only relative destinations that resolve inside the notes folder, so a note can neither
-fetch a URL nor show another file; those lines stay text, as does a missing picture. It decodes off the
-main actor, one picture at a time, and holds the space meanwhile. A decoded picture is kept compressed at
-960 pixels and decoded again as it is drawn, so a note of thirty photos holds about 10 MB, not 85. A picture is at most 408 by 480 points, the text width of the
+fetch a URL nor show another file; those lines stay text, as does a missing picture. `ClipboardTextHelper`
+decodes the original and writes a 960-pixel copy to a temporary file, one picture at a time, so a large
+photo never fills the app's memory. The app maps that copy, deletes the file and decodes the mapping only
+to show it. The picture's space is held meanwhile.
+
+**`NoteTextView` shows each picture as a view under the text, and only while its line is in the viewport.**
+Drawing it in the layout fragment, or any other fill that large, makes the system allocate over 100 MB of
+graphics memory for about a second. Only the PDF draws pictures in the fragment. A picture is at most 408 by 480 points, the text width of the
 narrowest window, so a resize never lays it out again.
 
 **Trashing a note trashes the pictures only it links**, and Undo puts them back. A picture stays while

@@ -51,6 +51,7 @@ enum NotePDF {
             var top = margin
             for fragment in fragments {
                 let frame = fragment.layoutFragmentFrame
+                (fragment as? NoteBlockLayoutFragment)?.drawsPictures = true
                 fragment.draw(at: CGPoint(x: margin + frame.minX, y: top), in: context)
                 top += frame.height
             }

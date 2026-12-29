@@ -9,6 +9,15 @@ struct ImageDerivative: Sendable {
 
     let url: URL
     let edge: Int
+    /// Made even of an image no larger than `edge`, for a caller that never decodes an original.
+    var copiesSmaller = false
+
+    /// A copy anywhere else, which its caller deletes.
+    init(at url: URL, edge: Int, copiesSmaller: Bool) {
+        self.url = url
+        self.edge = edge
+        self.copiesSmaller = copiesSmaller
+    }
 
     /// Nil past the largest edge, where only the original is sharp enough.
     static func covering(_ original: URL, maxPixel: Int) -> ImageDerivative? {
