@@ -460,6 +460,9 @@ enum SettingsSearchCatalog {
             .notesOptions, "Show in Menu Bar",
             keywords: ["status bar", "menu bar icon", "status item", "toolbar icon"]),
         .init(
+            .notesOptions, "Hide While Screen Sharing",
+            keywords: ["privacy", "screen recording", "screenshot", "zoom", "meet", "capture"]),
+        .init(
             .notesOptions, "Notes Folder",
             keywords: ["location", "path", "dotfiles", "files", "markdown"]),
         .init(

@@ -266,6 +266,11 @@ final class EditorFixture {
             replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
+    /// The key that types `character` on whatever layout runs the tests; 0 when a key code has none.
+    static func code(for character: Character) -> Int {
+        ASCIIKeyboardLayout.baseCharacters(for: 0..<51).first { $0.value == String(character) }?.key ?? 0
+    }
+
     func key(
         _ characters: String, code: Int, modifiers: NSEvent.ModifierFlags = .command, repeating: Bool = false
     ) throws -> NSEvent {

@@ -39,7 +39,8 @@ enum NoteMarkdownStyler {
 
     /// Colours the fragment draws with are resolved now, under the caller's drawing appearance.
     static func style(
-        at index: Int, in markdown: NoteMarkdown, text: NSString, isRevealed: Bool
+        at index: Int, in markdown: NoteMarkdown, text: NSString, isRevealed: Bool,
+        images: NoteImages? = nil
     ) -> LineStyle {
         let line = markdown.lines[index]
         var base = literal
@@ -96,6 +97,19 @@ enum NoteMarkdownStyler {
             base[.foregroundColor] = NSColor.clear
             base[.noteBlockDecoration] = decoration(
                 .rule, fill: Theme.Colors.separator, ink: Theme.Colors.separator)
+        case .image(_, let destination):
+            guard !isRevealed, let picture = images?.picture(for: destination) else {
+                base[.foregroundColor] = color(Theme.Colors.textTertiary)
+                break
+            }
+            base.merge(hidden) { $1 }
+            base[.paragraphStyle] = paragraph {
+                $0.minimumLineHeight = picture.size.height
+                $0.maximumLineHeight = picture.size.height
+                $0.lineBreakMode = .byClipping
+            }
+            base[.noteBlockDecoration] = decoration(
+                .image(picture), fill: Theme.Colors.cardFill, ink: Theme.Colors.textTertiary)
         case .table:
             base[.font] = NoteMarkdownTypography.codeBlock
             base[.paragraphStyle] = tableRow

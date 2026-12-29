@@ -7,7 +7,7 @@ extension DesktopTests {
     @Suite("Notes")
     struct NotesTests {
         @Test(arguments: Launch.palettes)
-        func creatingFromEmptyNotesAndCancellingTrashKeepsTheDraft(_ layout: Launch) async throws {
+        func creatingFromEmptyNotesKeepsTheDraftAcrossSearchAndARelaunch(_ layout: Launch) async throws {
             try await EndToEnd.run(layout, preferences: ["notesEnabled": "YES"]) { desktop in
                 try desktop.launch("Show Notes")
                 let empty = desktop.app.staticTexts["No Notes"]
@@ -25,11 +25,8 @@ extension DesktopTests {
                 desktop.app.typeText("First draft")
                 try search.requireText("First draft")
                 try desktop.app.staticTexts["First draft"].firstMatch.requireVisible()
-                desktop.key(.delete, .command)
-                let trash = desktop.app.buttons["Move to Trash"]
-                try trash.requireVisible()
                 desktop.key(.escape)
-                try trash.requireGone()
+                try search.requireGone()
                 try desktop.note.requireText("First draft")
                 try desktop.relaunch()
                 try desktop.launch("Show Notes")
@@ -139,6 +136,30 @@ extension DesktopTests {
                 try editor.requireText("One two one!")
                 desktop.key(.escape)
                 try editor.requireGone()
+            }
+        }
+
+        @Test(arguments: Launch.palettes)
+        func theActionMenuFiltersRunsAndEscapesBackToTheEditor(_ layout: Launch) async throws {
+            try await EndToEnd.run(layout, preferences: ["notesEnabled": "YES"]) { desktop in
+                try desktop.launch("Create Note")
+                let editor = desktop.note
+                try editor.requireText("")
+                desktop.app.typeText("North")
+                desktop.command("k")
+                let search = desktop.app.textFields["Search for actions…"]
+                try search.requireVisible()
+                desktop.key(.escape)
+                try search.requireGone()
+                desktop.app.typeText("!")
+                try editor.requireText("North!")
+                desktop.command("k")
+                try search.requireVisible()
+                desktop.app.typeText("dupl")
+                desktop.key(.return)
+                try search.requireGone()
+                try desktop.app.staticTexts["Note duplicated"].firstMatch.requireVisible()
+                try editor.requireText("North!")
             }
         }
 

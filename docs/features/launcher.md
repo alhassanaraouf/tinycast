@@ -763,11 +763,11 @@ Tinycast. See [quick-actions.md](quick-actions.md).
 
 ## Notes commands
 
-`CommandID.showNotes`, `.createNote`, and `.searchNotes` publish the three Notes entry points while the
+`CommandID.showNotes`, `.createNote`, `.dailyNote`, and `.searchNotes` publish the four Notes entry points while the
 feature is enabled. Activation hides the palette without restoring focus and calls the matching
 `NotesCoordinator` action; each `HotKeyAction` reaches that same boundary and rechecks enablement.
 
-`AppIndex` projects the three commands together from `notesEnabled`, independently of File Search and
+`AppIndex` projects the four commands together from `notesEnabled`, independently of File Search and
 Quicklinks. They represent collection actions rather than individual notes, so Notes adds no
 `AppEntry.Kind` or launcher section; it owns them through `SettingsTab.ownedCommands` instead, which
 is what keeps them out of Settings › Commands while they stay in the launcher's Commands section. See

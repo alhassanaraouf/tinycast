@@ -8,6 +8,9 @@ struct NoteEditorView: NSViewRepresentable {
     let onCharacterCountChange: (NoteEditorInput, Int) -> Void
     let onFormattingChange: (NoteEditorInput, NoteFormatting) -> Void
     let onReady: (NoteTextView) -> Void
+    var imageDirectory: URL?
+    /// Stores pasted or dropped pictures and returns the destinations to link.
+    var onImages: (([NotesRepository.ImageSource]) async -> [String])?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -37,6 +40,7 @@ struct NoteEditorView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.renderer.images.directory = imageDirectory
         context.coordinator.update(input)
         context.coordinator.setRendersMarkdown(rendersMarkdown)
     }
@@ -54,6 +58,7 @@ struct NoteEditorView: NSViewRepresentable {
 
         private var input: NoteEditorInput
         private var isInstalling = false
+        private var imageTask: Task<Void, Never>?
         private var undoObservers: [NotificationCenter.ObservationToken] = []
         /// Held here because the layout manager keeps its delegate weakly.
         private let fragmentProvider = NoteLayoutFragmentProvider()
@@ -62,6 +67,7 @@ struct NoteEditorView: NSViewRepresentable {
             self.parent = parent
             input = parent.input
             renderer = NoteMarkdownRenderer(isEnabled: parent.rendersMarkdown)
+            renderer.images.directory = parent.imageDirectory
             super.init()
             let center = NotificationCenter.default
             undoObservers = [
@@ -92,6 +98,8 @@ struct NoteEditorView: NSViewRepresentable {
                 textView.selectedRange().location,
                 (input.source as NSString).length)
             isInstalling = true
+            // A file may have been replaced on disk since the last look.
+            renderer.images.removeAll()
             textView.string = input.source
             if wasEmpty != input.source.isEmpty { textView.needsDisplay = true }
             textView.setSelectedRange(NSRange(location: selectionLocation, length: 0))
@@ -176,6 +184,21 @@ struct NoteEditorView: NSViewRepresentable {
         var rendersMarkdown: Bool { renderer.isEnabled }
 
         var markdown: NoteMarkdown { renderer.syncedMarkdown() }
+
+        var acceptsImages: Bool { parent.onImages != nil }
+
+        /// Queued, so two quick pastes land in order; a note switched away from takes nothing.
+        func addImages(_ images: [NotesRepository.ImageSource]) {
+            guard let onImages = parent.onImages else { return }
+            let id = input.id
+            let previous = imageTask
+            imageTask = Task { [weak self] in
+                await previous?.value
+                let destinations = await onImages(images)
+                guard let self, !destinations.isEmpty, input.id == id else { return }
+                textView?.insertImages(destinations)
+            }
+        }
 
         func focusChanged() {
             renderer.selectionDidChange()

@@ -1,9 +1,12 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class NoteTextView: NSTextView, InjectableTextView {
     var editorUndoManager: UndoManager?
-    weak var editing: NoteTextViewEditing?
+    weak var editing: NoteTextViewEditing? {
+        didSet { updateDragTypeRegistration() }
+    }
     /// True during `mouseDown`'s drag loop; revealing mid-drag would shift text under the pointer.
     private(set) var isDragSelecting = false
     private(set) var isSteppingByCharacter = false
@@ -53,6 +56,13 @@ final class NoteTextView: NSTextView, InjectableTextView {
         let item = NSMenuItem()
         item.tag = action.rawValue
         performTextFinderAction(item)
+    }
+
+    /// Kept as wide as what shows, so magnified text wraps instead of scrolling sideways.
+    func magnify(to zoom: CGFloat) {
+        guard let scrollView = enclosingScrollView else { return }
+        scrollView.magnification = zoom
+        setFrameSize(NSSize(width: scrollView.contentView.bounds.width, height: frame.height))
     }
 
     /// The frame never gets shorter than the clip view, so only the layout knows the text's height.
@@ -138,8 +148,8 @@ final class NoteTextView: NSTextView, InjectableTextView {
             return super.performKeyEquivalent(with: event)
         }
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        if event.charactersIgnoringModifiers?.lowercased() == "z",
-            modifiers == .command || modifiers == [.command, .shift]
+        if modifiers == .command || modifiers == [.command, .shift],
+            ASCIIKeyboardLayout.chordKey(for: event) == "z"
         {
             guard !event.isARepeat else { return true }
             breakUndoCoalescing()
@@ -158,8 +168,66 @@ final class NoteTextView: NSTextView, InjectableTextView {
     }
 
     override func paste(_ sender: Any?) {
-        guard !pasteLink(from: .general) else { return }
+        guard !pasteImages(from: .general), !pasteLink(from: .general) else { return }
         super.paste(sender)
+    }
+
+    // MARK: - Images
+
+    /// Last, so text still wins; without them AppKit disables Paste for a lone picture.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        let types = super.readablePasteboardTypes
+        guard editing?.acceptsImages == true else { return types }
+        return types + [.fileURL, .png, .tiff].filter { !types.contains($0) }
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let images = Self.images(on: sender.draggingPasteboard)
+        guard editing?.acceptsImages == true, !images.isEmpty else {
+            return super.performDragOperation(sender)
+        }
+        let point = convert(sender.draggingLocation, from: nil)
+        setSelectedRange(NSRange(location: characterIndexForInsertion(at: point), length: 0))
+        editing?.addImages(images)
+        return true
+    }
+
+    func pasteImages(from pasteboard: NSPasteboard) -> Bool {
+        guard let editing, editing.acceptsImages else { return false }
+        let images = Self.images(on: pasteboard)
+        guard !images.isEmpty else { return false }
+        editing.addImages(images)
+        return true
+    }
+
+    /// Image files, or a lone picture; a copy that also carries text, as a spreadsheet's does, is text.
+    private static func images(on pasteboard: NSPasteboard) -> [NotesRepository.ImageSource] {
+        let files = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [
+                .urlReadingFileURLsOnly: true,
+                .urlReadingContentsConformToTypes: [UTType.image.identifier]
+            ])
+        if let files = files as? [URL], !files.isEmpty { return files.map { .file($0) } }
+        guard pasteboard.string(forType: .string) == nil,
+            let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
+        else { return [] }
+        return [.data(data)]
+    }
+
+    /// Each on a line of its own, with the caret on the next one so the pictures show at once.
+    func insertImages(_ destinations: [String]) {
+        let text = string as NSString
+        let range = selectedRange()
+        let isLineBreak = { (index: Int) in text.character(at: index) == 0x0A }
+        let opening = range.location > 0 && !isLineBreak(range.location - 1) ? "\n" : ""
+        let links = destinations.map { "![](\($0))" }.joined(separator: "\n")
+        let replacement = opening + links + "\n"
+        performEdit(
+            NoteEditPlan(
+                range: range, replacement: replacement,
+                selection: NSRange(location: range.location + replacement.utf16.count, length: 0)))
+        scrollRangeToVisible(selectedRange())
     }
 
     /// Pasting a lone URL over selected text makes a link; anything else pastes as plain text.
@@ -192,19 +260,19 @@ final class NoteTextView: NSTextView, InjectableTextView {
     /// Digits match by key code, since shifted and optioned digits vary by keyboard layout.
     private static func chord(for event: NSEvent) -> NoteEditAction? {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        let key = event.charactersIgnoringModifiers?.lowercased()
+        let key = ASCIIKeyboardLayout.chordKey(for: event)
         switch modifiers {
         case [.command]:
             switch key {
             case "b": return .toggleInline(.bold)
             case "i": return .toggleInline(.italic)
             case "e": return .toggleInline(.code)
-            case "k": return .toggleLink
             default: return nil
             }
         case [.command, .shift]:
             if key == "x" { return .toggleInline(.strikethrough) }
             if key == "b" { return .toggleQuote }
+            if key == "k" { return .toggleLink }
             switch event.keyCode {
             case DigitKey.seven: return .toggleList(.ordered)
             case DigitKey.eight: return .toggleList(.bullet)

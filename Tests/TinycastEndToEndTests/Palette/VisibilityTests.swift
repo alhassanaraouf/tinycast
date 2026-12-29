@@ -65,7 +65,8 @@ extension DesktopTests {
             let disabled = ["notesEnabled": "NO", "snippetsEnabled": "NO", "emojiEnabled": "NO"]
             try await EndToEnd.run(layout, preferences: disabled) { desktop in
                 let commands = [
-                    "Show Notes", "Search Notes", "Create Note", "Search Snippets", "Create Snippet",
+                    "Show Notes", "Search Notes", "Create Note", "Daily Note", "Search Snippets",
+                    "Create Snippet",
                     "Search Emoji & Symbols"
                 ]
                 for name in commands {

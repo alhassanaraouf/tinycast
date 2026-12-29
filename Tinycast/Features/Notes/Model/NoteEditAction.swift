@@ -16,6 +16,8 @@ enum NoteEditAction: Sendable, Equatable {
     case toggleCodeBlock
     case toggleQuote
     case toggleTask(lineIndex: Int)
+    /// Swaps the selected lines with the one above or below.
+    case moveLines(up: Bool)
     /// The `[] ` input rule.
     case typedSpace
     case pasteURL(String)

@@ -75,25 +75,30 @@ enum Theme {
         static let extensionInlineImageLimit = CGSize(width: 160, height: 32)
         static let extensionFormMinimumColumnWidth: CGFloat = 150
         static let panelHeight: CGFloat = 475
-        /// Opening size on a first run and the floor: below it the title bar's own parts collide.
-        static let noteWindow = CGSize(width: 440, height: 180)
+        /// Opening size and floor: narrower the title bar collides, shorter a menu shows too few rows.
+        static let noteWindow = CGSize(width: 440, height: 240)
         static let noteWindowMaxHeight: CGFloat = 860
         static let noteEditorInset: CGFloat = 16
         /// Shorter than the horizontal inset, so the first line sits close under the title bar.
         static let noteEditorTopInset: CGFloat = 6
         static let noteSearchHeight: CGFloat = 34
-        /// The switcher popover, sized independently of a note window that can be 180pt tall.
-        static let noteSwitcher = CGSize(width: 300, height: 240)
+        /// The switcher popover; its height is only where it starts, the content then sets it.
+        static let noteSwitcher = CGSize(width: 300, height: 360)
         static let noteSwitcherEmptyHeight: CGFloat = 96
-        static let noteSwitcherDrop: CGFloat = 56
         /// Fixed like every menu's width; the height is exactly four heading rows.
         static let noteHeadingMenu = CGSize(
             width: 220, height: menuRowHeight * 4 + menuRowSpacing * 3 + Spacing.sm * 2)
+        /// Taller than the palette's menu, so a note's actions show with little scrolling.
+        static let noteActionMenuVisibleRows: CGFloat = 12.5
+        static let noteActionMenu = CGSize(
+            width: actionMenuWidth, height: menuRowHeight * noteActionMenuVisibleRows)
         static let noteFooterHeight: CGFloat = 28
         /// Holds the launcher's 36-point action capsule with the same margin its own bar gives it.
         static let noteTitlebar: CGFloat = 52
-        /// Symmetric, so the title stays centred on the window while clearing lights and capsule.
-        static let noteTitleInset: CGFloat = 120
+        /// Clears the traffic lights, whose own inset is `noteTrafficLightInset`.
+        static let noteTrafficLightsWidth: CGFloat = 88
+        /// Clears the sharing indicator too while it shows, a square as tall as a bar button.
+        static let noteTitleLeadingInset: CGFloat = noteTrafficLightsWidth + barButtonHeight + Spacing.xs
         /// Nine points crowds the palette's 26-point corner, so Notes seats its lights further in.
         static let noteTrafficLightInset: CGFloat = 20
         /// Fraction of visible height above the palette's top edge; it grows downward.

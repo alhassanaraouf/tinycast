@@ -50,7 +50,8 @@ extension NotesSuite.NotesEditorTests {
     @Test func boldChordWrapsTheSelectionAndShiftCommandEightUsesTheDigitKeyCode() throws {
         let editor = try EditorFixture(source: "make bold", rendering: true, id: "Chord.md", epoch: 3)
         editor.text.setSelectedRange(NSRange(location: 5, length: 4))
-        let bold = try editor.key("b", code: kVK_ANSI_B)
+        // As an Arabic keyboard types it.
+        let bold = try editor.key("لا", code: EditorFixture.code(for: "b"))
         #expect(editor.text.performKeyEquivalent(with: bold))
         #expect(editor.text.string == "make **bold**")
         editor.undo.undo()
@@ -60,6 +61,49 @@ extension NotesSuite.NotesEditorTests {
         let bullet = try editor.key("8", code: kVK_ANSI_8, modifiers: [.command, .shift])
         #expect(editor.text.performKeyEquivalent(with: bullet))
         #expect(editor.text.string == "- make bold")
+    }
+
+    @Test func shiftCommandKMakesALinkAndCommandKIsLeftToTheWindow() throws {
+        let editor = try EditorFixture(source: "site", rendering: true, id: "Link.md")
+        editor.text.setSelectedRange(NSRange(location: 0, length: 4))
+
+        #expect(!editor.text.performKeyEquivalent(with: try editor.key("k", code: kVK_ANSI_K)))
+        #expect(editor.text.string == "site")
+        #expect(
+            editor.text.performKeyEquivalent(
+                with: try editor.key("k", code: kVK_ANSI_K, modifiers: [.command, .shift])))
+        #expect(editor.text.string == "[site](url)")
+    }
+
+    /// The editor sees every chord first, so one it claims would never reach the window.
+    @Test func windowCommandsResolveFromKeysTheEditorDoesNotClaim() throws {
+        let editor = try EditorFixture(source: "note", rendering: true, id: "Window.md")
+        for command in NoteCommand.allCases {
+            guard let chord = command.chord else { continue }
+            var modifiers: NSEvent.ModifierFlags = chord.command ? .command : []
+            if chord.control { modifiers.insert(.control) }
+            if chord.option { modifiers.insert(.option) }
+            if chord.shift { modifiers.insert(.shift) }
+            let code = EditorFixture.code(for: chord.key)
+            let event = try editor.key(String(chord.key), code: code, modifiers: modifiers)
+            #expect(NoteCommand(event: event) == command)
+            #expect(!editor.text.performKeyEquivalent(with: event))
+        }
+        #expect(NoteCommand(event: try editor.key("\u{7F}", code: kVK_Delete)) == nil)
+        #expect(NoteCommand(event: try editor.key("+", code: 0, modifiers: [.command, .shift])) == .zoomIn)
+        // An Arabic, Russian or Hebrew keyboard types these where a Latin one has N, X, R and W.
+        let foreign: [(typed: String, key: Character, modifiers: NSEvent.ModifierFlags, NoteCommand?)] = [
+            ("ى", "n", .command, .create), ("ч", "x", .control, .trash),
+            ("К", "r", [.command, .shift], .rename), ("'", "w", .command, nil)
+        ]
+        for (typed, key, modifiers, command) in foreign {
+            let event = try editor.key(typed, code: EditorFixture.code(for: key), modifiers: modifiers)
+            #expect(ASCIIKeyboardLayout.chordKey(for: event) == key)
+            #expect(NoteCommand(event: event) == command)
+        }
+        #expect(NoteCommand.trash.chord?.label == "⌃X")
+        #expect(NoteCommand.moveLineUp.chord?.label == "⌃⌘↑")
+        #expect(editor.text.string == "note")
     }
 
     @Test func codeBlockAndQuoteChordsEditOneLineAndAreUndoable() throws {

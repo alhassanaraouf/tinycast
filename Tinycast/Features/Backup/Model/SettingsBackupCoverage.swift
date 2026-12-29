@@ -43,6 +43,7 @@ enum SettingsBackupCoverage {
         "notesRendersMarkdown": .notesRendersMarkdown,
         "notesShowsFormattingBar": .notesShowsFormattingBar,
         "notesShowsInMenuBar": .notesShowsInMenuBar,
+        "notesHidesWhileScreenSharing": .notesHidesWhileScreenSharing,
         "customCommandsEnabled": .customCommandsEnabled,
         "customCommandsShowInLauncher": .customCommandsShowInLauncher,
         "snippetsShowInLauncher": .snippetsShowInLauncher,

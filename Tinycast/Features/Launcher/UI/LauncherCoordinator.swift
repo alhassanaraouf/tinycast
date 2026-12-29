@@ -227,6 +227,9 @@ final class LauncherCoordinator {
         case .createNote:
             dismissPalette()
             notesCoordinator.createNote()
+        case .dailyNote:
+            dismissPalette()
+            notesCoordinator.openDailyNote()
         case .searchNotes:
             dismissPalette()
             notesCoordinator.searchNotes()

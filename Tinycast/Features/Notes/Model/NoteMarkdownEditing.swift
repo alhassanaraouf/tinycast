@@ -21,6 +21,7 @@ enum NoteMarkdownEditing {
         case .toggleCodeBlock: return document.toggleCodeBlock(in: selection)
         case .toggleQuote: return document.toggleQuote(in: selection)
         case .toggleTask(let lineIndex): return document.toggleTask(lineIndex, keeping: selection)
+        case .moveLines(let up): return document.moveLines(up: up, selection)
         case .typedSpace: return document.typedSpace(at: selection)
         case .pasteURL(let string): return document.pasteURL(string, over: selection)
         }
@@ -187,6 +188,65 @@ enum NoteMarkdownEditing {
             return NoteEditPlan(
                 range: prefix, replacement: task,
                 selection: NSRange(location: start + task.utf16.count, length: 0))
+        }
+
+        // MARK: - Moving lines
+
+        func moveLines(up: Bool, _ selection: NSRange) -> NoteEditPlan? {
+            let moved = markdown.lineIndexes(intersecting: selection)
+            let neighbour = up ? moved.lowerBound - 1 : moved.upperBound
+            guard !moved.isEmpty, markdown.lines.indices.contains(neighbour) else { return nil }
+            let upper = up ? neighbour..<moved.lowerBound : moved
+            let lower = up ? moved : neighbour..<(neighbour + 1)
+            let upperRange = range(of: upper)
+            let lowerRange = range(of: lower)
+            let upperEnd = NSMaxRange(markdown.lines[upper.upperBound - 1].contentRange)
+            let lowerEnd = NSMaxRange(markdown.lines[lower.upperBound - 1].contentRange)
+            // The note's last line has no terminator, so it takes the one the upper block gives up.
+            let borrowsTerminator = lowerEnd == NSMaxRange(lowerRange)
+            let terminator =
+                borrowsTerminator
+                ? text.substring(with: NSRange(upperEnd..<NSMaxRange(upperRange))) : ""
+            let risen = text.substring(with: lowerRange) + terminator
+            let sunk = text.substring(
+                with: borrowsTerminator ? NSRange(upperRange.location..<upperEnd) : upperRange)
+
+            let shift = up ? -upperRange.length : risen.utf16.count
+            let end = NSMaxRange(lowerRange)
+            let start = selection.location + shift
+            let selected = NSRange(start..<min(end, NSMaxRange(selection) + shift))
+            let plan = NoteEditPlan(
+                range: NSRange(upperRange.location..<end), replacement: risen + sunk, selection: selected)
+            return renumbered(startingFrom: markdown.lines[upper.lowerBound], plan)
+        }
+
+        private func range(of lines: Range<Int>) -> NSRange {
+            NSUnionRange(
+                markdown.lines[lines.lowerBound].range, markdown.lines[lines.upperBound - 1].range)
+        }
+
+        /// The run keeps counting from its old first number, whichever item now leads it.
+        private func renumbered(startingFrom first: Line, _ plan: NoteEditPlan) -> NoteEditPlan? {
+            let edited = text.replacingCharacters(in: plan.range, with: plan.replacement) as NSString
+            let after = Document(text: edited, markdown: NoteMarkdownParser.parse(edited as String))
+            guard case .ordered(let number) = first.kind,
+                let index = after.markdown.lineIndex(at: plan.range.location),
+                case .ordered = after.markdown.lines[index].kind,
+                after.markdown.lines[index].level == first.level
+            else { return renumbered(plan) }
+            let digitsStart = after.indentEnd(of: after.markdown.lines[index])
+            let digits = NSRange(digitsStart..<after.digitsEnd(from: digitsStart))
+            let edits = [Edit(range: digits, replacement: String(number))]
+            guard let renamed = after.plan(edits, selection: plan.selection) else { return nil }
+            let final = edited.replacingCharacters(in: renamed.range, with: renamed.replacement) as NSString
+            let length =
+                plan.replacement.utf16.count + renamed.replacement.utf16.count - renamed.range.length
+            return renumbered(
+                NoteEditPlan(
+                    range: plan.range,
+                    replacement: final.substring(
+                        with: NSRange(location: plan.range.location, length: length)),
+                    selection: renamed.selection))
         }
 
         // MARK: - Headings, inline styles, links

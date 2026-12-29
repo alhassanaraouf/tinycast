@@ -31,6 +31,11 @@ struct NotesSettingsView: View {
                     Text("Right-click the icon to create or search notes.")
                 }
                 .settingsEnabled(settings.notesEnabled)
+                Toggle(isOn: $settings.notesHidesWhileScreenSharing) {
+                    SettingsRowTitle(.notesOptions, "Hide While Screen Sharing")
+                    Text("Asks macOS to keep Notes out of shared screens. Some apps can still show it.")
+                }
+                .settingsEnabled(settings.notesEnabled)
                 LabeledContent {
                     if settings.notesFolder != nil {
                         Button(

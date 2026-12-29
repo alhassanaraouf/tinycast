@@ -11,9 +11,23 @@ final class MessageHUDController {
         self.presenter = presenter
     }
 
-    func show(message: String, tone: DialogTone = .success) {
+    /// An action gives the reader longer to take it, and taking it closes the pill.
+    func show(
+        message: String, tone: DialogTone = .success, action: (title: String, perform: () -> Void)? = nil
+    ) {
+        let button = action.map { action in
+            MessageHUDView.Action(title: action.title) { [weak presenter] in
+                presenter?.dismiss()
+                action.perform()
+            }
+        }
         presenter.show(
-            MessageHUDView(message: message, accessory: .tone(tone)).environment(\.metrics, metrics))
+            MessageHUDView(message: message, accessory: .tone(tone), action: button)
+                .environment(\.metrics, metrics),
+            interactive: button != nil,
+            presentation: button.map { _ in
+                .init(id: UUID(), dwell: Theme.Duration.messageHUDAction, onDismiss: { _ in })
+            })
     }
 
     /// Stays up until the work it reports ends and something replaces it, or `dismiss()` runs.

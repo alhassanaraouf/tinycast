@@ -61,6 +61,7 @@ extension BackupSuite {
             try manager.createSymbolicLink(
                 at: folder.appending(path: "Linked.Md"), withDestinationURL: target)
             try manager.createSymbolicLink(at: folder.appending(path: "Alias.md"), withDestinationURL: nested)
+            let picture = try library.addImage(.data(ImageFixture.png))
             let plan = BackupComposer.Plan(
                 categories: [.notes, .snippets], appVersion: "1",
                 snippetsDirectory: folder, notesDirectory: folder)
@@ -74,13 +75,18 @@ extension BackupSuite {
             let expected = ["Linked.Md", "Meeting: Friday.md", "Path\\Example.md", "Upper.MD", "Visible.md"]
             for category in [BackupCategory.notes, .snippets] {
                 let files = try manager.contentsOfDirectory(atPath: opened.location(of: category).path)
-                #expect(files.sorted() == expected)
+                #expect(files.filter { $0 != "Attachments" }.sorted() == expected)
+                #expect(files.contains("Attachments") == (category == .notes))
                 #expect(manifest.count(category) == expected.count)
             }
             let notes = NotesRepository(notesDirectory: root.appending(path: "restored-notes"))
             let incoming = await BackupApplier.readNotes(opened)
             #expect(try notes.importNotes(incoming) == expected.count)
             #expect(try notes.load(meeting.id) == meeting)
+            for _ in 0..<2 {
+                try await BackupApplier.restoreNoteImages(opened, to: notes.notesDirectory)
+            }
+            #expect(try Data(contentsOf: notes.notesDirectory.appending(path: picture)) == ImageFixture.png)
             #expect(try notes.load(path.id) == path)
             #expect(try notes.load(NoteID(rawValue: "Upper.md")).source == "uppercase")
             #expect(try notes.load(NoteID(rawValue: "Linked.md")).source == "linked")

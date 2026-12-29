@@ -92,6 +92,7 @@ enum BackupComposer {
             counts[BackupCategory.notes.rawValue] = try copyDocuments(
                 from: directory, to: bundle.notesDirectory,
                 allowMissing: plan.defaultFolders.contains(.notes))
+            try BackupBundle.copyNoteImages(from: directory, to: bundle.notesDirectory)
         }
         if !plan.learning.isEmpty {
             for (part, data) in plan.learning { try bundle.write(data, to: bundle.learningURL(part)) }

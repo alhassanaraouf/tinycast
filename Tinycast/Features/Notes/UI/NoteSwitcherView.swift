@@ -87,6 +87,7 @@ struct NoteSwitcherView: View {
                                 summary: summary,
                                 selected: notes.switcherSelection == summary.id,
                                 editing: notes.switcherEditingID == summary.id,
+                                pinned: notes.isPinned(summary.id),
                                 titleDraft: notes.switcherTitleDraftBinding,
                                 onActivate: { notes.activateSwitcherNote(summary.id) },
                                 onBeginRename: {
@@ -106,7 +107,7 @@ struct NoteSwitcherView: View {
                 }
                 // The search row is a sibling, not a floating bar, so only the bottom edge fades.
                 .overflowFade()
-                .onChange(of: notes.switcherSelection) { _, selected in
+                .onChange(of: notes.switcherSelection, initial: true) { _, selected in
                     if let selected { proxy.scrollTo(selected, anchor: .center) }
                 }
             }
@@ -116,6 +117,8 @@ struct NoteSwitcherView: View {
     private func focusSearch() {
         Task { @MainActor in
             await Task.yield()
+            // Opened straight into a rename, the title field keeps the focus.
+            guard !notes.isRenamingSwitcherNote else { return }
             searchFocused = true
         }
     }
@@ -135,6 +138,7 @@ private struct NoteSwitcherRow: View {
     let summary: NoteSummary
     let selected: Bool
     let editing: Bool
+    let pinned: Bool
     @Binding var titleDraft: String
     let onActivate: () -> Void
     let onBeginRename: () -> Void
@@ -168,6 +172,11 @@ private struct NoteSwitcherRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: Theme.Spacing.md)
+            if pinned {
+                Image(systemName: "pin.fill")
+                    .foregroundStyle(Theme.Colors.textTertiary)
+                    .accessibilityLabel("Pinned")
+            }
             if !editing, selected || hovered {
                 rowButton(
                     title: String(localized: "Rename \(summary.displayTitle)"), symbol: "pencil",
@@ -208,7 +217,7 @@ private struct NoteSwitcherRow: View {
             guard !editing else { return }
             onTrash()
         }
-        .onChange(of: editing) { _, editing in
+        .onChange(of: editing, initial: true) { _, editing in
             if editing {
                 Task { @MainActor in
                     await Task.yield()

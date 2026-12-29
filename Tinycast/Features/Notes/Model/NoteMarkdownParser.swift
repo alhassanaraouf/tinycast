@@ -279,7 +279,16 @@ enum NoteMarkdownParser {
             if indentColumns <= 3, let line = heading(range: lineRange, from: first) { return line }
             if indentColumns <= 3, let line = quote(range: lineRange, from: first) { return line }
             if let line = listItem(range: lineRange, from: first) { return line }
+            if let kind = image(from: first) { return plain(kind, range: lineRange, contentStart: start) }
             return plain(.paragraph, range: lineRange, contentStart: start)
+        }
+
+        private func image(from first: Int) -> NoteMarkdown.Line.Kind? {
+            guard first + 1 < end, units[first] == Unit.exclamation, units[first + 1] == Unit.openBracket
+            else { return nil }
+            let line = String(decoding: units[first..<end], as: UTF16.self)
+            guard let match = line.wholeMatch(of: /!\[([^\]]*)\]\(([^\s()]+)\)\s*/) else { return nil }
+            return .image(alt: String(match.1), destination: String(match.2))
         }
 
         private var isRule: Bool {

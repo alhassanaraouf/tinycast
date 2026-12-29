@@ -142,6 +142,27 @@ struct BackupBundle: Sendable {
         }
     }
 
+    /// The pictures notes link, copied by name; one already there is the same file and is kept.
+    static func copyNoteImages(from notes: URL, to destination: URL) throws {
+        let folder = NotesRepository.imagesFolder
+        let source = notes.appending(path: folder, directoryHint: .isDirectory)
+        let files =
+            (try? FileManager.default.contentsOfDirectory(
+                at: source, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles))
+            ?? []
+        let images = try files.filter {
+            try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }
+        guard !images.isEmpty else { return }
+        let target = destination.appending(path: folder, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        for image in images {
+            let copy = target.appending(path: image.lastPathComponent)
+            guard !FileManager.default.fileExists(atPath: copy.path) else { continue }
+            try FileManager.default.copyItem(at: image, to: copy)
+        }
+    }
+
     func documents(in directory: URL) -> [(name: String, contents: String)] {
         guard let files = try? Self.markdownFiles(in: directory) else { return [] }
         var documents: [(name: String, contents: String)] = []

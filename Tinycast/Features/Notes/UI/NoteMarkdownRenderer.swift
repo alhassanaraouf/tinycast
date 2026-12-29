@@ -7,6 +7,7 @@ final class NoteMarkdownRenderer: NSObject, @MainActor NSTextStorageDelegate {
     private(set) var revealed = IndexSet()
     /// The Render Markdown setting; flipping it takes effect on the next `reset()`.
     var isEnabled: Bool
+    let images = NoteImages()
     weak var textView: NoteTextView? {
         didSet { textView?.textStorage?.delegate = self }
     }
@@ -18,6 +19,7 @@ final class NoteMarkdownRenderer: NSObject, @MainActor NSTextStorageDelegate {
     init(isEnabled: Bool) {
         self.isEnabled = isEnabled
         super.init()
+        images.onLoad = { [weak self] in self?.imagesDidLoad() }
     }
 
     /// A full parse and restyle, after an install, a setting flip or an appearance change.
@@ -38,6 +40,25 @@ final class NoteMarkdownRenderer: NSObject, @MainActor NSTextStorageDelegate {
         revealed = nextRevealed()
         apply(IndexSet(integersIn: markdown.lines.indices))
         textView.typingAttributes = NoteMarkdownStyler.literal
+    }
+
+    /// Returns with every picture drawn in, for a caller that renders only once.
+    func loadImages() async {
+        await images.load(
+            markdown.lines.compactMap {
+                if case .image(_, let destination) = $0.kind { destination } else { nil }
+            })
+        imagesDidLoad()
+    }
+
+    private func imagesDidLoad() {
+        guard isEnabled else { return }
+        syncSource()
+        apply(
+            IndexSet(
+                markdown.lines.indices.filter {
+                    if case .image = markdown.lines[$0].kind { true } else { false }
+                }))
     }
 
     func sourceDidChange() {
@@ -166,7 +187,8 @@ final class NoteMarkdownRenderer: NSObject, @MainActor NSTextStorageDelegate {
             restyle(span) { _ in
                 for index in lines {
                     let style = NoteMarkdownStyler.style(
-                        at: index, in: markdown, text: text, isRevealed: revealed.contains(index))
+                        at: index, in: markdown, text: text, isRevealed: revealed.contains(index),
+                        images: images)
                     textView.textStorage?.setAttributes(style.base, range: markdown.lines[index].range)
                     for run in style.runs {
                         textView.textStorage?.addAttributes(run.attributes, range: run.range)

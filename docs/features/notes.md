@@ -37,10 +37,10 @@ commands and global shortcuts can show, search, or extend the collection.
 - **The collection may be empty.** Deleting the last note is allowed and creates no replacement; the
   window shows its empty state and Create Note still works from there.
 - **The window's height fits the note until the user sets one.** Every edit, note switch and bar
-  toggle grows or shrinks it between the 180pt floor and 860pt, or the screen's visible height; past
+  toggle grows or shrinks it between the 240pt floor and 860pt, or the screen's visible height; past
   that the editor scrolls. The top edge holds until the bottom would leave the visible frame, then the
   window moves up. A drag that changes the height stops fitting: the window keeps that height through
-  every edit and a relaunch, and **Fit Window to Note** joins the title bar's capsule until it is
+  every edit and a relaunch, and **Fit Window to Note** joins the action menu until it is
   pressed. A width-only drag leaves fitting on. `NotesCoordinator.fitsWindowToNote` is window state,
   kept in `UserDefaults` beside the formatting bar's, never a setting. The height is the sum of
   TextKit's layout fragment heights, laid out from the top a paragraph at a time until it passes the
@@ -84,7 +84,7 @@ A note still carrying a name `create` claimed (`Untitled`, `Untitled 2`, …) sh
 its source that carries visible text. `NoteTitle` owns that rule: blank, rule and fence lines are
 skipped, block and inline Markdown markers are dropped whether or not rendering is on, and the line is
 capped to 120 characters so no row or title bar has to carry a paragraph. `NoteSummary.title` remains the filename; `displayTitle` is what every
-surface renders: switcher rows and their VoiceOver labels, the Trash confirmation, the window title,
+surface renders: switcher rows and their VoiceOver labels, the window title,
 and the title band of `NoteSearch`, so a fuzzy query reaches a note nobody has named.
 An empty unnamed note displays a localized Untitled label, preserving its filename and numeric suffix.
 
@@ -104,8 +104,8 @@ performs filesystem effects; `NotesStore` drives its blocking work from detached
 coordinator through `@Environment`; it never receives `AppCore` or mutates the store.
 
 Settings > Notes owns `AppSettings.notesEnabled`, which is false when absent. The pane lists **Show
-Notes**, **Create Note**, and **Search Notes** from `CommandCatalog`, so it can still render them while
-`AppIndex` omits them. It is their only pane: `SettingsTab.ownedCommands` names the three, which takes
+Notes**, **Create Note**, **Daily Note**, and **Search Notes** from `CommandCatalog`, so it can still render them while
+`AppIndex` omits them. It is their only pane: `SettingsTab.ownedCommands` names the four, which takes
 them out of Settings > Commands and out of reach of `Enable Commands`; Notes' own switch is the one
 that decides they exist.
 
@@ -117,16 +117,83 @@ failed flush retains the draft for retry.
 
 - **Show Notes** toggles the panel: it selects the last active note and shows it, or hides a visible one.
 - **Create Note** creates and selects one unique Untitled note, including from an empty channel.
+- **Daily Note** opens the note named after today, `2026-12-29`, and creates it the first time. The name is
+  the local date in ISO form, so the notes sort by day and stay findable when the Mac's language changes.
 - **Search Notes** shows the same panel with the switcher open and its search field focused.
 
 Settings > Notes > **Show in Menu Bar** is `AppSettings.notesShowsInMenuBar`, off when absent and
 carried by settings backups. While it and Notes are both on, `NotesCoordinator` owns a
 `NotesMenuBarController`: a click on its status item is Show Notes, and a right-, Control- or
-Option-click opens a menu of Create Note and Search Notes. Turning either setting off removes the
+Option-click opens a menu of Create Note, Daily Note and Search Notes. Turning either setting off removes the
 status item rather than hiding it.
 
-Command-N creates, Command-P opens or refocuses the switcher, Command-O opens the Notes folder, and
-Command-F opens AppKit's find bar in the active note. Escape closes the find bar or switcher before
+`NoteCommand` is the one list of what the note window can do: each case carries its title, symbol and
+chord. `NotesPanel.onCommand` reads the chord and the action menu draws it, both ending in
+`NotesCoordinator.perform`.
+
+Chords, the editor's formatting ones included, go by key and not by the letter it types:
+`ASCIIKeyboardLayout.chordKey` reads the key through the last Latin layout, so ⌘K is the same key on an
+Arabic, Russian or Hebrew keyboard, and AZERTY or Dvorak keep their own letters.
+
+| Shortcut | Does                                                                  |
+| -------- | --------------------------------------------------------------------- |
+| ⌘K       | action menu                                                           |
+| ⌘N       | create a note                                                         |
+| ⇧⌘N      | open today's note, or create it                                       |
+| ⌘P       | open or refocus the switcher                                          |
+| ⌘[, ⌘]   | back and forward through the notes opened since launch                |
+| ⌘F       | AppKit's find bar in the active note                                  |
+| ⌘R       | save the active note, then read it and the folder again from disk     |
+| ⇧⌘R      | rename the active note, in its switcher row, then back to the editor  |
+| ⌘D       | duplicate the active note, unsaved edits included, and open the copy  |
+| ⇧⌘P      | pin or unpin the note                                                 |
+| ⇧⌘C      | copy the note's Markdown source                                       |
+| ⇧⌘D      | copy the note's deeplink                                              |
+| ⇧⌘E      | export the note as Markdown, plain text or PDF                        |
+| ⌃⌘↑, ⌃⌘↓ | move the selected lines up or down                                    |
+| ⌘=, ⌘-   | zoom in or out by 10%, between 60% and 250%; ⇧⌘= zooms in too        |
+| ⌘0       | actual size                                                           |
+| ⌘O       | open the Notes folder                                                 |
+| ⌥⌘T      | expand or collapse the formatting bar                                 |
+| ⌥⌘H      | turn Hide While Screen Sharing on or off                              |
+| ⌃X       | move the active note to Trash, with an Undo                           |
+
+**In the note window ⌘⌫ stays the editor's own delete to the start of the line.** A duplicate takes the original's
+name with the next free number; a copy of an unnamed note stays unnamed.
+
+**Trash asks nothing and offers Undo instead**, for six seconds in the HUD. Undo writes the note again
+from memory under its old name, with its pin, and reopens it if it was the open note; the file in the
+Trash stays there, because macOS guards that folder. A name taken meanwhile gets the next free number.
+A file that is not UTF-8 can be trashed but offers no Undo. The HUD names the note, except
+while Hide While Screen Sharing is on, since the HUD itself is not hidden.
+
+**Pins are filenames in `UserDefaults`** (`notesPinnedFileNames`), beside the active one: they stay on
+this Mac, in neither backups, `settings.json` nor iCloud Sync. `NotesStore` moves a pin along with a rename and
+drops it with a trashed note. Pinned notes lead the switcher while its query is empty; a search ranks
+by match alone.
+
+`NoteHistory` is in memory only. Opening a note from anywhere leaves the last one behind it, a rename
+carries its entry along, and entries whose file is gone are skipped.
+
+**Copy as Plain Text and Copy as HTML** are menu rows without chords. `NoteTextFormat` derives both from
+the editor's own parse, so tables stay literal and only `http`, `https` and `mailto` links survive in
+HTML. Export is one save panel whose format menu picks the type. `NotePDF` lays the note out with the
+editor's styler in Light and draws its fragments onto one tall page, without the hidden syntax.
+
+Zoom magnifies the editor's scroll view and keeps the text as wide as what shows, so lines wrap rather
+than scroll sideways; the window fits the magnified height. It is window state, kept under `notesZoom`.
+
+The action menu is `NoteActionMenuWindowController`: the palette's `PopoverMenu` in a `MenuPanel`, hung
+below the title bar as a child window and given a `PaletteState` of its own, so nothing it does reaches
+the palette. ⌘K or the title bar's Actions button opens it. It lists only commands that apply now,
+filters as you type, and still answers each row's chord. Escape clears the filter and then closes;
+⌘K, ⌘W and any click elsewhere close it too.
+
+In the switcher ⌘K opens the same menu for the selected row, titled with its name and listing the
+commands `actsOnListedNote` names; their chords work on that row without the menu. The list stays open
+under it, and a duplicate opens the copy.
+
+Escape closes the find bar or switcher before
 hiding; Command-W and the red traffic light both hide directly. Hiding
 restores the prior external application or Tinycast window and flushes without delaying the order-out,
 but only while that app is still the frontmost one, so closing a window the user has already left behind
@@ -134,20 +201,22 @@ leaves them in whatever app they moved to.
 Command-Q is bound to nothing app-wide, so no chord over Notes can quit Tinycast.
 
 Both windows are one `NotesPanel`, a non-activating floating panel that owns the Escape rule and reads
-⌘⌫. They differ only in style mask and in the `commandChords` their controller installs: the note window
-claims ⌘N, ⌘P, ⌘O, ⌘F and ⌘W, and the switcher reads ⌘N plus ⌘W and ⌘P as dismissals.
+⌘⌫. They differ only in style mask and in the chords their controller installs: the note window
+claims every `NoteCommand` plus ⌘K and ⌘W, and the switcher reads the listed-note commands, ⌘K, ⌘N, and ⌘W and ⌘P as dismissals.
 
-AppKit draws the note window's chrome. Its 52-point title bar holds the traffic lights, the centred
-active title, and one frosted capsule of Create, Browse, and Open Folder, led by Fit Window to Note
-while a dragged height holds. The title is drawn, not
-native, so it centres on the window; it is not hit-testable, so dragging it moves the window.
+AppKit draws the note window's chrome. Its 52-point title bar holds the traffic lights, the
+active title, and one frosted ⌘ button that opens the action menu, where every other command lives. The title is drawn, not native: it centres on the window, or in the
+lane between lights and button when it is too long for that. It is not hit-testable, so dragging it
+moves the window. While Hide While Screen Sharing is on, a crossed-out camera sits between the lights and
+the title, and a click turns the setting off. Nothing shows while it is off.
 The yellow and green traffic lights are disabled; double-clicking the free title bar moves the
 unchanged window to the top-right of its current screen's visible area.
 
-The switcher is a borderless child window centred on its host and hung below the title bar, not an
-in-window screen: a note window may be 180pt tall, and the list must not be. It carries the same glass
-surface as a `PopoverMenu`, and its 240-point height is a ceiling rather than a size: the list reports
-its own height and the window shrinks to it with the top edge pinned. It travels with its host, dismisses
+The switcher is a borderless child window centred on its host and hung below the title bar. It and the
+action menu never leave the note window and never resize it; what does not fit scrolls. The list carries the same glass
+surface as a `PopoverMenu`, and its height has a ceiling rather than a size: the list reports
+its own height and the window shrinks to it with the top edge pinned. The ceiling is the space under the
+title bar, 8 points clear of the note's bottom edge; the action menu follows the same rule. It travels with its host, dismisses
 like a popover when it resigns key, and closes outright when the last note goes. An empty query lists
 metadata by recency; a nonempty query searches titles and literal bodies after a 120-millisecond
 debounce. Results are capped at 200, and generation checks prevent superseded search or selection work
@@ -155,7 +224,7 @@ from publishing.
 
 Arrow keys and Return do not intercept an inline rename. Command-Delete moves the selected row to Trash
 only while the switcher is not renaming; in the editor and title field it remains a native text command.
-After confirmation, Trash chooses its successor from the current visible ordering. Each row exposes
+Trash chooses its successor from the current visible ordering. Each row exposes
 VoiceOver actions to activate, rename, and move the actual note title to Trash.
 
 ## Editor
@@ -175,7 +244,7 @@ asked for, which is all the styler, the editing rules and `NoteTitle` ever need.
 
 It covers headings 1 to 6 (4 to 6 look like 3), bold, italic, bold italic, strikethrough, inline code,
 links, bare `http` and `https` URLs, bullet, numbered and task lists with nesting, quotes, fenced code
-blocks and horizontal rules. Inline spans never cross a line. Images, underline, HTML, setext headings,
+blocks and horizontal rules, and images alone on a line. Inline spans never cross a line. Images amid text, underline, HTML, setext headings,
 indented code, footnotes, reference links and blocks nested inside quotes stay plain text. A GFM table
 (a pipe row, a delimiter row with as many cells, then the pipe rows after it) also stays plain text, but
 is recognised so it gets no inline styling: it shows in the code font, with wrapped rows hanging under
@@ -237,6 +306,25 @@ too wide for the line wraps below the hidden marker, leaving the marker a line o
 and the checkbox hit test reads the same line. There are no text attachments, overlay controls,
 `NSTextList`, `NSTextTable` or private API.
 
+### Images
+
+Pasting or dropping a picture copies it into `Attachments/` in the notes folder under a new UUID name,
+and writes `![](Attachments/<name>)` on a line of its own. A pasteboard that also carries text pastes the
+text. The note listing never enters that folder. **The source stays plain Markdown**: the image is a
+decoration on its line, and the caret's line shows the link like any other raw line.
+
+`NoteImages` reads only relative destinations that resolve inside the notes folder, so a note can neither
+fetch a URL nor show another file; those lines stay text, as does a missing picture. It decodes off the
+main actor and holds the space meanwhile. A picture is at most 408 by 480 points, the text width of the
+narrowest window, so a resize never lays it out again.
+
+**Trashing a note trashes the pictures only it links**, and Undo puts them back. A picture stays while
+another note names it, or while any other note can't be read. Removing a link leaves its file, since
+undo in the editor may bring the link back. A deletion that arrives through iCloud Sync also leaves
+pictures in place, because a rename on the other Mac can arrive as a deletion first.
+Backups carry the folder and a restore adds what is missing. iCloud Sync does not carry pictures: on another
+Mac the line shows its link.
+
 ### Editing
 
 `Model/NoteMarkdownEditing` turns a gesture into a `NoteEditPlan`, one replacement plus the selection
@@ -253,6 +341,7 @@ reaches autosave.
 - ⇧⌘B adds `> ` to each touched line, or removes one `>` from each when all of them are quotes. Blank
   lines inside a selection, code, tables and rules are left alone.
 - Pasting a single `http` or `https` URL over text selected on one line makes `[text](url)`.
+- ⌃⌘↑ and ⌃⌘↓ swap the touched lines with the line above or below; a numbered run keeps its count.
 - Clicking a checkbox toggles `[ ]` and `[x]` without moving the caret. The hit test uses
   `NoteCheckboxGeometry`, the rect the fragment draws, grown by 3 points.
 - Clicking a rendered link opens it, unless the click lands in the outer 30% of the label's first or
@@ -266,7 +355,7 @@ reaches autosave.
 | ⇧⌘X           | strikethrough               |
 | ⌥⌘C           | code block                  |
 | ⇧⌘B           | quote                       |
-| ⌘K            | link                        |
+| ⇧⌘K           | link                        |
 | ⇧⌘7, ⇧⌘8, ⇧⌘9 | numbered, bullet, task list |
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | heading 1, 2, 3             |
 | ⌥⌘0           | plain paragraph             |
@@ -313,7 +402,15 @@ editor keeps its caret and chords. It closes on a choice, Escape, any mouse down
 an edit, the note window losing key, and hiding. It is a copy of the popover menu's row look, because
 `PopoverMenu` depends on palette state.
 
-### The setting
+### The settings
+
+Settings > Notes > **Hide While Screen Sharing** is `AppSettings.notesHidesWhileScreenSharing`, off when
+absent and carried by settings backups. It sets `NSWindow.sharingType` to `.none` on the note window,
+and the switcher, heading menu and action menu copy their host's value each time they show. **It is
+best effort, and its subtitle has to keep saying so.** Since macOS 15.4, developers report that apps
+capturing through ScreenCaptureKit can still see such a window, and macOS has no public API that
+prevents or detects that. It covers only Notes' own windows, not a note's title in the launcher or
+its widget.
 
 Settings > Notes > **Render Markdown** is `AppSettings.notesRendersMarkdown`, on when absent and carried
 by settings backups. `NotesCoordinator` exposes it and `NotesView` hands it to `NoteEditorView`. Off

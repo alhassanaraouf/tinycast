@@ -65,6 +65,13 @@ enum ASCIIKeyboardLayout {
             modifiers: event.modifierFlags.contains(.command) ? UInt32(cmdKey >> 8) : 0)
     }
 
+    /// The lowercased key a chord names, whatever script the active keyboard types.
+    @MainActor static func chordKey(for event: NSEvent) -> Character? {
+        let layout = character(for: event)?.lowercased().first
+        guard let typed = event.charactersIgnoringModifiers?.first else { return layout }
+        return recovered(KeyEquivalent(typed), layoutCharacter: layout).character
+    }
+
     @MainActor static func shiftedCharacter(for event: NSEvent, baseKey: String) -> String? {
         let keyCode = Int(event.keyCode)
         return withCurrentLayout { layout in

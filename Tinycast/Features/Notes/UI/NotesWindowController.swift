@@ -47,6 +47,7 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
 
     func editorReady(_ textView: NoteTextView) {
         editor = textView
+        textView.magnify(to: coordinator.zoom)
         observeLayout(of: textView)
         scheduleFit()
         guard let panel, panel.isVisible else { return }
@@ -81,10 +82,39 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
         menu.show(above: panel)
     }
 
+    func applyZoom() {
+        editor?.magnify(to: coordinator.zoom)
+        fitToEditor()
+    }
+
+    func find() {
+        editor?.find(.showFindInterface)
+    }
+
+    func presentActionMenu(_ menu: NoteActionMenuWindowController, commands: [NoteCommand]) {
+        guard let panel, panel.isVisible else { return }
+        menu.show(commands, under: panel) { [weak coordinator] in coordinator?.perform($0) }
+    }
+
+    /// Children copy their host when shown; the ones already up are changed here.
+    func applySharing() {
+        guard let panel else { return }
+        for window in [panel] + (panel.childWindows ?? []) {
+            window.sharingType = coordinator.windowSharing
+        }
+    }
+
     /// Only this controller knows the host window, so handing it over stays its job.
     func presentSwitcher(_ switcher: NoteSwitcherWindowController) {
         guard let panel, panel.isVisible else { return }
         switcher.show(under: panel)
+    }
+
+    static func menuArea(in note: NSWindow) -> CGRect {
+        NoteWindowPlacement.menuArea(
+            in: note.frame, titlebar: Theme.Size.noteTitlebar, gap: Theme.Spacing.xs,
+            inset: Theme.Spacing.md, floor: Theme.Size.noteWindow.height,
+            visibleFrame: note.screen?.visibleFrame ?? note.frame)
     }
 
     // MARK: - NSWindowDelegate
@@ -165,13 +195,15 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
 
     func fitToEditor() {
         guard coordinator.fitsWindowToNote, let panel, panel.isVisible, !panel.inLiveResize,
-            let editor, let clipView = editor.enclosingScrollView?.contentView,
+            let editor, let scrollView = editor.enclosingScrollView,
             let visibleFrame = (panel.screen ?? NSScreen.main)?.visibleFrame
         else { return }
-        let textHeight = editor.textHeight(upTo: Theme.Size.noteWindowMaxHeight)
+        // The editor measures itself unmagnified; the window holds what is drawn.
+        let zoom = scrollView.magnification
+        let textHeight = editor.textHeight(upTo: Theme.Size.noteWindowMaxHeight / zoom) * zoom
         let frame = NoteWindowPlacement.fitting(
             panel.frame,
-            toHeight: panel.frame.height - clipView.bounds.height + textHeight,
+            toHeight: panel.frame.height - scrollView.contentView.frame.height + textHeight,
             within: Theme.Size.noteWindow.height...Theme.Size.noteWindowMaxHeight,
             in: visibleFrame)
         guard frame != panel.frame else { return }
@@ -205,15 +237,11 @@ final class NotesWindowController: NSObject, NSWindowDelegate {
         panel.onMouseDown = { [weak coordinator] in coordinator?.noteWindowMouseDown() }
         panel.onDeleteChord = { [weak coordinator] in coordinator?.handleDeleteShortcut() ?? false }
         panel.commandChords = [
-            "n": { [weak coordinator] in coordinator?.createNote() },
-            "p": { [weak coordinator] in coordinator?.searchNotes() },
-            "o": { [weak coordinator] in coordinator?.openNotesFolder() },
-            "f": { [weak self] in self?.editor?.find(.showFindInterface) },
+            "k": { [weak coordinator] in coordinator?.openActionMenu() },
             "w": { [weak panel] in panel?.performClose(nil) }
         ]
-        panel.optionCommandChords = [
-            "t": { [weak coordinator] in coordinator?.toggleFormattingBar() }
-        ]
+        panel.onCommand = { [weak coordinator] in coordinator?.perform($0) ?? false }
+        panel.sharingType = coordinator.windowSharing
         panel.setFrameAutosaveName(Self.frameAutosaveName)
         if !panel.setFrameUsingName(Self.frameAutosaveName) { panel.center() }
         // An autosaved frame can sit below the floor, so it is clamped on the way back in.

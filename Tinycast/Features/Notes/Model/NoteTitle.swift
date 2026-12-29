@@ -4,6 +4,11 @@ import Foundation
 enum NoteTitle {
     static let untitled = "Untitled"
 
+    /// ISO, so daily notes sort by day and keep one name whatever the Mac's language or calendar.
+    static func daily(on date: Date, in timeZone: TimeZone) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day())
+    }
+
     static func displayName(_ title: String) -> String {
         guard isUnnamed(title) else { return title }
         return String(localized: "Untitled") + title.dropFirst(untitled.count)
@@ -39,11 +44,11 @@ enum NoteTitle {
     }
 
     /// A line as it reads when rendered, with the setting on or off: syntax never titles a note.
-    private static func visibleText(
+    static func visibleText(
         of line: NoteMarkdown.Line, in markdown: NoteMarkdown, text: NSString
     ) -> String {
         switch line.kind {
-        case .blank, .rule, .fenceOpen, .fenceClose: return ""
+        case .blank, .rule, .fenceOpen, .fenceClose, .image: return ""
         default: break
         }
         var visible = ""

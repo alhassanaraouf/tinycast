@@ -83,6 +83,7 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case notesRendersMarkdown = "notes.rendersMarkdown"
     case notesShowsFormattingBar = "notes.showsFormattingBar"
     case notesShowsInMenuBar = "notes.showsInMenuBar"
+    case notesHidesWhileScreenSharing = "notes.hidesWhileScreenSharing"
     case notesFolder = "notes.folder"
     case notesCommands = "notes.commands"
     case snippetsShowInLauncher = "snippets.showInLauncher"

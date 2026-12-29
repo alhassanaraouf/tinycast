@@ -119,7 +119,8 @@ and snippets.
   and appends them to a file in the temporary home. The extension argument test uses a manifest
   alone. The [packed Hello test](#packed-hello-extension) drives a running extension.
 - Snippets expand into a test note. The emoji test checks the selected tone without pasting.
-  Notes cancels Move to Trash. The store tests cover actual removal with an injected Trash folder.
+  Notes never trashes one, which would reach the real Trash; the store tests cover removal and Undo
+  with an injected Trash folder.
 - Tab opens Quick AI with an empty query. A second Tab carries the unsent draft back to search
   with Clipboard disabled. Define Word uses the Mac’s enabled dictionaries.
 
@@ -723,9 +724,10 @@ prefs, caches, TCC grants and login item, so this cannot disturb an installed co
 
 - With Notes **off**: all three commands are absent, their shortcuts no-op, and the Notes directory is
   not created
-- Enabling in Settings projects Show Notes, Create Note, and Search Notes immediately; the pane's
+- Enabling in Settings projects Show Notes, Create Note, Daily Note, and Search Notes immediately; the pane's
   visibility checkboxes and recorders are the only ones; Settings > Commands lists none of the three
 - Show Notes opens the last active note and focuses an already visible window without hiding it
+- Daily Note, from the launcher, ⇧⌘N, ⌘K and the menu bar, makes today's note once, then reopens it
 - Create Note makes one unique Untitled file, including as the first action in an empty channel
 - Command-P and the Browse button focus search, arrows move selection, Return opens, and Command-N
   creates
@@ -735,8 +737,24 @@ prefs, caches, TCC grants and login item, so this cannot disturb an installed co
   autosave, in the browse list; naming it replaces that, and clearing the name brings it back
 - Inline rename updates the Markdown filename without changing source, and starts from that filename
   even where the row shows a derived title; collisions receive a suffix
-- Delete confirms through Tinycast, moves the file to Trash, and selecting another note never loses an
-  unsaved edit
+- Delete moves the file to Trash at once and offers Undo, from the editor and from the browse list; Undo
+  brings back the text, the name and the pin, and reopens the note only if it was open. Selecting
+  another note never loses an unsaved edit
+- ⇧⌘P pins the note: it leads the browse list with a pin glyph, and stays there after a rename and a
+  relaunch. ⌘[ and ⌘] step through opened notes, and their menu rows appear only when they lead somewhere
+- Export saves Markdown, plain text and PDF from the save panel's format menu, in front of the note and
+  over a full-screen app; the PDF is Light while the app is Dark, and the open note keeps its colours
+- ⌘=, ⌘- and ⌘0 zoom without sideways scrolling, checkboxes and links still take clicks, the window
+  still fits the note, and the zoom survives a relaunch. ⌃⌘↑ and ⌃⌘↓ move lines, and ⌘Z puts them back
+- ⌘R brings in a change saved by another editor
+- With an Arabic keyboard active, ⌘K, ⌘P, ⌘N, ⌘W, ⌘Z, ⌘B and ⌃X do what they do in English
+- Paste a screenshot and drop an image file: each shows on its own line, its link appears when the caret
+  is there, and it survives a relaunch, a duplicate and an exported PDF. Copied spreadsheet cells paste as text
+- Trash a note with a picture: its file leaves `Attachments/` for the Trash, one another note links stays,
+  and Undo shows the picture again
+- With Keyboard navigation on in System Settings, ⌘K then typing filters at once. The menu and
+  the browse list stay inside the note window: the window keeps its size and place as they open and
+  close, and the rest of a menu scrolls. A long title stays between lights and button
 - An existing `Floating Note.md` appears as an ordinary note without conversion
 - A note using every construct renders in Dark and Light: sized headings, emphasis, strikethrough,
   inline code, coloured links, bullets, numbers, checkboxes with space between tasks, lists nested at
@@ -765,10 +783,10 @@ prefs, caches, TCC grants and login item, so this cannot disturb an installed co
 - A bullet, task or numbered item whose first word is wider than the window keeps a whole marker on
   its first line of text, and its checkbox toggles where it is drawn
 - Typing new lines, wrapping text, and pasting grow the note vertically without changing its width,
-  and deleting shrinks it back to the 180pt floor; the top edge stays put until growth reaches the
+  and deleting shrinks it back to the 240pt floor; the top edge stays put until growth reaches the
   screen's bottom, then the window moves up. It stops at 860pt or the screen's usable height and
   scrolls. A dragged height holds through typing, note switches and a relaunch, and Fit Window to
-  Note in the title bar fits the window again; a width-only drag never stops fitting. Switching
+  Note in the ⌘K menu fits the window again; a width-only drag never stops fitting. Switching
   to a shorter note shrinks it. Repeat with rendering on and off, Find and the formatting bar open,
   and on a secondary display
 - Typing, Return and Delete in a bulleted list, in its last item and in the middle, grow or shrink the
@@ -813,14 +831,27 @@ prefs, caches, TCC grants and login item, so this cannot disturb an installed co
 - Settings > Notes > Show Formatting Bar is disabled while Render Markdown is off, Settings search for
   "formatting" lands on it, and a backup round trip restores it
 - With Show in Menu Bar on, the Notes icon appears at once; a click shows Notes and a second click
-  hides it, and right-, Control- and Option-click open Create Note and Search Notes. Turning the
+  hides it, and right-, Control- and Option-click open Create Note, Daily Note and Search Notes. Turning the
   setting or Notes off removes the icon, and a ⌘-dragged position survives a relaunch
+- ⌘K and the Actions button open the action menu under the title bar with its search focused; typing
+  filters, arrows and Return run a row, Escape clears the filter then closes, and the editor has its
+  caret back. The button closes an open menu instead of reopening it. With no note open only Create,
+  Browse and Open Notes Folder (and Fit Window to Note) are listed
+- ⌘D opens a copy that includes edits not yet saved, ⇧⌘R renames and returns to the editor, ⇧⌘C and
+  ⇧⌘D copy the source and the deeplink, ⌃X moves it to Trash, and ⌘⌫ still deletes to the
+  start of the line. ⌥⌘H toggles the sharing setting and never hides other apps
+- In the browse list ⌘K names the selected note and acts on it, as ⌘D, ⇧⌘R, ⇧⌘P, ⇧⌘C, ⇧⌘D and ⌃X do; Escape
+  returns to the list, and a click in another app closes both
+- The title bar shows the crossed-out camera only while Hide While Screen Sharing is on, whether that
+  changed from ⌥⌘H, ⌘K, Settings or a click on it, and a long title takes the space it leaves
+- With Hide While Screen Sharing on, check the note window, switcher and action menu in a screenshot
+  and in a current video call app. Toggling it applies to a window that is already open
 - With VoiceOver, the bar reads as "Formatting" with each button named, lit ones as selected, the round
   button announcing Expanded or Collapsed, and the heading button its level; menu rows read their titles
   and the current one as selected
-- Traffic lights sit top-left, the title is centred **on the window**, and the capsule is top-right, all
+- Traffic lights sit top-left, the title is centred **on the window**, and the ⌘ button is top-right, all
   on one line; the yellow light is disabled and green zooms
-- Each capsule button shows a hover capsule and a native tooltip, and fires its action
+- The ⌘ button shows a hover capsule and a native tooltip; a click opens the menu and a second closes it
 - Dragging the title bar moves the window and dragging an edge resizes it; both survive relaunch
 - Clicking another app leaves the panel visible; Escape, Command-W, and the red light hide it
 - Command-Q does nothing anywhere; with Settings in front, Command-W closes Settings

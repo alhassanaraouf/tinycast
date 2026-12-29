@@ -79,6 +79,20 @@ extension NotesSuite.NotesTests {
         #expect(try DraftSelection(before).applying(.toggleInline(style)) == after)
     }
 
+    @Test(
+        arguments: [
+            (true, "a\nb|\nc", "b|\na\nc"), (false, "a|\nb\nc", "b\na|\nc"),
+            (true, "a\nlast|", "last|\na"), (false, "a|\r\nlast", "last\r\na|"),
+            (false, "«a\nb»\nc\nd", "c\n«a\nb»\nd"), (false, "«a\n»b", "b\n«a»"),
+            (true, "a|\nb", nil), (false, "a\nb|", nil),
+            (true, "1. a\n2. b|\n3. c", "1. b|\n2. a\n3. c"),
+            (false, "9. a|\n10. b", "9. b\n10. a|"), (true, "9. a\n10. b|", "9. b|\n10. a"),
+            (true, "1. a\n2. b\n3. c|", "1. a\n2. c|\n3. b")
+        ] as [(Bool, String, String?)])
+    func movingLinesSwapsThemWithTheirNeighbour(up: Bool, before: String, after: String?) throws {
+        #expect(try DraftSelection(before).applying(.moveLines(up: up)) == after)
+    }
+
     @Test func inlineFormattingLeavesTableCellsAlone() {
         let source = "a | b\n--- | ---\nc | d"
         let markdown = NoteMarkdownParser.parse(source)

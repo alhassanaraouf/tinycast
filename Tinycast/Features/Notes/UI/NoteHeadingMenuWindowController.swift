@@ -14,6 +14,7 @@ final class NoteHeadingMenuWindowController {
     func show(above host: NSWindow) {
         let panel = ensurePanel()
         anchor(panel, above: host)
+        panel.sharingType = host.sharingType
         if panel.parent !== host {
             panel.parent?.removeChildWindow(panel)
             host.addChildWindow(panel, ordered: .above)

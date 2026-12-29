@@ -54,6 +54,12 @@ enum BackupApplier {
             guard !Task.isCancelled else { return summary }
             if core.notesStore.notesDirectory == folder {
                 summary.notes = await core.notesStore.importNotes(incoming)
+                do {
+                    try await restoreNoteImages(bundle, to: folder)
+                } catch {
+                    summary.problems.append(
+                        String(localized: "Couldn't import images in notes: \(error.localizedDescription)"))
+                }
             }
         }
         if !Task.isCancelled, categories.contains(.learning) {
@@ -132,6 +138,11 @@ enum BackupApplier {
             NotesRepository.Incoming(
                 title: ($0.name as NSString).deletingPathExtension, source: $0.contents)
         }
+    }
+
+    @concurrent
+    static func restoreNoteImages(_ bundle: BackupBundle, to folder: URL) async throws {
+        try BackupBundle.copyNoteImages(from: bundle.notesDirectory, to: folder)
     }
 
     private static func applyLearning(_ bundle: BackupBundle, to core: AppCore) -> Int {

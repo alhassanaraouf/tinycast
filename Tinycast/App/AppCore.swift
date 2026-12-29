@@ -203,6 +203,7 @@ final class AppCore {
     /// Window state, not preferences: they ride `UserDefaults` like the active note's filename.
     private nonisolated static let noteFormattingBarKey = "notesFormattingBarExpanded"
     private nonisolated static let noteWindowFitsKey = "notesWindowFitsNote"
+    private nonisolated static let noteZoomKey = "notesZoom"
     @ObservationIgnored private(set) lazy var notesCoordinator = NotesCoordinator(
         store: notesStore,
         settings: settings,
@@ -213,7 +214,9 @@ final class AppCore {
             UserDefaults.standard.set($0, forKey: Self.noteFormattingBarKey)
         },
         fitsWindowToNote: UserDefaults.standard.object(forKey: Self.noteWindowFitsKey) as? Bool ?? true,
-        saveFitsWindowToNote: { UserDefaults.standard.set($0, forKey: Self.noteWindowFitsKey) })
+        saveFitsWindowToNote: { UserDefaults.standard.set($0, forKey: Self.noteWindowFitsKey) },
+        zoom: UserDefaults.standard.object(forKey: Self.noteZoomKey) as? Double ?? 1,
+        saveZoom: { UserDefaults.standard.set($0, forKey: Self.noteZoomKey) })
 
     @ObservationIgnored private(set) lazy var launcherCoordinator = LauncherCoordinator(
         ranking: launcherRanking, windowController: windowController,
@@ -417,12 +420,16 @@ final class AppCore {
             clipboardManager: clipboardManager,
             settings: settings)
         let noteSelectionKey = "notesActiveFileName"
+        let notePinsKey = "notesPinnedFileNames"
         notesStore = NotesStore(
             repository: Self.notesRepository(for: settings),
             loadSelection: {
                 UserDefaults.standard.string(forKey: noteSelectionKey).map(NoteID.init(rawValue:))
             },
-            saveSelection: { UserDefaults.standard.set($0?.rawValue, forKey: noteSelectionKey) })
+            saveSelection: { UserDefaults.standard.set($0?.rawValue, forKey: noteSelectionKey) },
+            pinned: Set(
+                (UserDefaults.standard.stringArray(forKey: notePinsKey) ?? []).map(NoteID.init(rawValue:))),
+            savePinned: { UserDefaults.standard.set($0.map(\.rawValue).sorted(), forKey: notePinsKey) })
     }
 
     func start(launchedByUser: Bool) {
@@ -935,6 +942,9 @@ final class AppCore {
         track({ _ = $0.notesEnabled }, reproject: { $0.notesCoordinator.applyEnabled() })
         track(
             { _ = $0.notesShowsInMenuBar }, reproject: { $0.notesCoordinator.applyMenuBarItem() })
+        track(
+            { _ = $0.notesHidesWhileScreenSharing },
+            reproject: { $0.notesCoordinator.applyScreenSharing() })
         track({ _ = $0.aiEnabled }, reproject: { $0.aiChatCoordinator.applyEnabled() })
         track({ _ = $0.aiEnabled }, reproject: { $0.planUsageCoordinator.applyEnabled() })
         track({ _ = $0.widgetLayout }) { core in
@@ -1245,8 +1255,11 @@ final class AppCore {
     }
 
     /// The transient success/info pill, so `messageHUD` stays single-owned alongside `dialogs`.
-    func showMessage(_ message: String, tone: DialogTone = .success) {
-        messageHUD.show(message: message, tone: tone)
+    func showMessage(
+        _ message: String, tone: DialogTone = .success,
+        action: (title: String, perform: () -> Void)? = nil
+    ) {
+        messageHUD.show(message: message, tone: tone, action: action)
     }
 
     /// The same pill with a spinner, for work the reader started and cannot otherwise see running.

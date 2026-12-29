@@ -190,8 +190,8 @@ callout and the Notes switcher, and `menuRow` is deliberately equal to
 
 The opt-in Dictation capsule adds `dictationPanel 144×44`, with 2pt waveform bars separated by 3pt.
 
-Notes adds `noteWindow 440×180` (opening size on a first run, and the floor), `noteWindowMaxHeight 860`,
-`noteTitlebar 44`, `noteTitleInset 120`, `noteEditorInset 16`, `noteSearchHeight 34`,
+Notes adds `noteWindow 440×240` (opening size on a first run, and the floor), `noteWindowMaxHeight 860`,
+`noteTitlebar 52`, `noteTrafficLightsWidth 88`, `noteEditorInset 16`, `noteSearchHeight 34`,
 `noteFooterHeight 28`, `noteGlyph 16`, `noteEmptyGlyph 28`, and `noteHeadingMenu 220×159`.
 
 AI Chat adds `aiChatWindow 960×660` (opening size), `aiChatWindowMinimum 680×440`, a sidebar of
@@ -314,9 +314,9 @@ The title bar is a 44-point band, and both halves of it are deliberate. `titleVi
 `.hidden` and `NotesView` draws the title itself, centred on the **window**: a titlebar accessory
 drops `NSThemeFrame` off its centred-title layout, so the native title would sit beside the traffic
 lights. The drawn title is not hit-testable, so clicks fall through to the real title bar and drag
-the window. The three actions cannot do that, so they live in an `NSTitlebarAccessoryViewController`
-at `.trailing`: `NoteTitlebarActions`, the launcher's footer capsule (`BarButton` in a
-`frosted(in: Capsule())`) with glyphs in place of pills. Its 44-point height is what sizes the band.
+the window. The actions button cannot do that, so it lives in an `NSTitlebarAccessoryViewController`
+at `.trailing`: `NoteActionsButton`, one compact `BarButton` with a ⌘ glyph in a
+`frosted(in: Capsule())`. Its 44-point height is what sizes the band.
 
 `NotesWindowController` fits the height to the editor on every edit and AppKit autosaves the frame
 under `"Notes Window"`; only a title-bar double-click computes a top-right target. The window shows exactly

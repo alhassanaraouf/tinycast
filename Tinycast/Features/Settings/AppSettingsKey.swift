@@ -49,6 +49,7 @@ enum AppSettingsKey: String, CaseIterable {
     case notesRendersMarkdown = "notesRendersMarkdown"
     case notesShowsFormattingBar = "notesShowsFormattingBar"
     case notesShowsInMenuBar = "notesShowsInMenuBar"
+    case notesHidesWhileScreenSharing = "notesHidesWhileScreenSharing"
     case notesFolder = "notesFolder"
     case customCommandsEnabled = "customCommandsEnabled"
     case customCommandsShowInLauncher = "customCommandsShowInLauncher"

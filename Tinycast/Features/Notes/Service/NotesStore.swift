@@ -9,7 +9,20 @@ final class NotesStore {
         case operation(NotesRepository.Failure)
     }
 
+    /// What an undo needs to put a trashed note back; the file itself stays in the Trash.
+    struct TrashedNote: Sendable, Equatable {
+        let document: NoteDocument
+        let wasActive: Bool
+        let wasPinned: Bool
+        /// The pictures that went with it, by file name.
+        let images: [String: Data]
+    }
+
     private(set) var summaries: [NoteSummary] = []
+    /// By filename, like the active note, so a rename has to carry the pin along.
+    private(set) var pinned: Set<NoteID>
+    private(set) var history = NoteHistory()
+    @ObservationIgnored private(set) var lastTrashed: TrashedNote?
     private(set) var activeID: NoteID?
     private(set) var source = ""
     private(set) var editorEpoch = 0
@@ -34,6 +47,7 @@ final class NotesStore {
     private var repository: NotesRepository
     private let loadSelection: @Sendable () -> NoteID?
     private let saveSelection: @Sendable (NoteID?) -> Void
+    private let savePinned: @Sendable (Set<NoteID>) -> Void
     @ObservationIgnored private var saveDebounce: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
@@ -51,11 +65,15 @@ final class NotesStore {
     init(
         repository: NotesRepository,
         loadSelection: @escaping @Sendable () -> NoteID? = { nil },
-        saveSelection: @escaping @Sendable (NoteID?) -> Void = { _ in }
+        saveSelection: @escaping @Sendable (NoteID?) -> Void = { _ in },
+        pinned: Set<NoteID> = [],
+        savePinned: @escaping @Sendable (Set<NoteID>) -> Void = { _ in }
     ) {
         self.repository = repository
         self.loadSelection = loadSelection
         self.saveSelection = saveSelection
+        self.pinned = pinned
+        self.savePinned = savePinned
         notesDirectory = repository.notesDirectory
     }
 
@@ -84,6 +102,7 @@ final class NotesStore {
         guard isLoaded else { return }
         // Cleared first, so a folder that fails to load leaves no old note to save into it.
         apply(nil, summaries: [])
+        history = NoteHistory()
         _ = await reload(preferredID: nil)
     }
 
@@ -129,8 +148,9 @@ final class NotesStore {
     }
 
     @discardableResult
-    func create(source: String = "") async -> Bool {
+    func create(title: String = NoteTitle.untitled, source: String = "") async -> Bool {
         if let pendingCreation, pendingCreation.source == source,
+            pendingCreation.id.rawValue.hasPrefix(title),
             summaries.contains(where: { $0.id == pendingCreation.id })
         {
             return await select(pendingCreation.id)
@@ -141,7 +161,7 @@ final class NotesStore {
         let repository = repository
         let revision = sourceRevision
         let result = await detached {
-            let document = try repository.create(source: source)
+            let document = try repository.create(title: title, source: source)
             return (document, try repository.list())
         } recover: {
             repository.notesDirectory
@@ -162,6 +182,57 @@ final class NotesStore {
             publish(.operation(failure))
             return false
         }
+    }
+
+    /// Opens the note already named `title`, or creates it.
+    func open(titled title: String) async -> Bool {
+        if let existing = summaries.first(where: { $0.title == title }) { return await select(existing.id) }
+        return await create(title: title)
+    }
+
+    /// Opens a copy beside the original, live draft included; an unnamed copy stays unnamed.
+    func duplicate(_ id: NoteID) async -> Bool {
+        guard let original = summaries.first(where: { $0.id == id }), let source = await currentSource(of: id)
+        else { return false }
+        let title = NoteTitle.isUnnamed(original.title) ? NoteTitle.untitled : original.title
+        return await create(title: title, source: source)
+    }
+
+    /// The live draft for the active note, the file for any other.
+    func currentSource(of id: NoteID) async -> String? {
+        guard id != activeID else { return source }
+        let repository = repository
+        let result = await detached {
+            try repository.load(id).source
+        } recover: {
+            repository.fileURL(for: id)
+        }
+        guard repository.notesDirectory == notesDirectory, !Task.isCancelled else { return nil }
+        switch result {
+        case .success(let source): return source
+        case .failure(let failure):
+            publish(.operation(failure))
+            return nil
+        }
+    }
+
+    /// The destinations of what landed; one unreadable picture never costs the others.
+    func addImages(_ images: [NotesRepository.ImageSource]) async -> [String] {
+        let repository = repository
+        var destinations: [String] = []
+        for image in images {
+            let result = await detached {
+                try repository.addImage(image)
+            } recover: {
+                repository.notesDirectory
+            }
+            guard repository.notesDirectory == notesDirectory else { return [] }
+            switch result {
+            case .success(let destination): destinations.append(destination)
+            case .failure(let failure): publish(.operation(failure))
+            }
+        }
+        return destinations
     }
 
     /// Writes imported notes as new files and re-lists, leaving the open draft where it was.
@@ -216,6 +287,31 @@ final class NotesStore {
         }
     }
 
+    /// Opens the note a step away in the history, which only moves once that note has loaded.
+    func step(
+        _ direction: NoteHistory.Direction, permitsApply: @MainActor () -> Bool = { true }
+    ) async -> Bool {
+        guard let (id, stepped) = destination(direction),
+            await select(id, permitsApply: permitsApply)
+        else { return false }
+        history = stepped
+        return true
+    }
+
+    func canStep(_ direction: NoteHistory.Direction) -> Bool { destination(direction) != nil }
+
+    private func destination(
+        _ direction: NoteHistory.Direction
+    ) -> (id: NoteID, history: NoteHistory)? {
+        history.stepping(direction, from: activeID) { id in summaries.contains { $0.id == id } }
+    }
+
+    func setPinned(_ isPinned: Bool, _ id: NoteID) {
+        guard isPinned != pinned.contains(id) else { return }
+        if isPinned { pinned.insert(id) } else { pinned.remove(id) }
+        savePinned(pinned)
+    }
+
     @discardableResult
     func rename(_ id: NoteID, to title: String) async -> NoteID? {
         let repository = repository
@@ -233,6 +329,11 @@ final class NotesStore {
         switch result {
         case .success(let payload):
             summaries = payload.1
+            history.replace(id, with: payload.0)
+            if pinned.contains(id) {
+                setPinned(false, id)
+                setPinned(true, payload.0)
+            }
             if id == activeID {
                 activeID = payload.0
                 saveSelection(payload.0)
@@ -250,10 +351,13 @@ final class NotesStore {
         let repository = repository
         let replacesActive = id == activeID
         let result = await detached {
+            // An unreadable file can still be trashed; it only has no undo.
+            let trashed = try? repository.load(id)
             try repository.trash(id: id)
+            let images = trashed.map { repository.trashImages(linkedOnlyBy: $0.source) } ?? [:]
             let summaries = try repository.list()
             let successor = replacesActive ? summaries.first : nil
-            return (try successor.map { try repository.load($0.id) }, summaries)
+            return (try successor.map { try repository.load($0.id) }, summaries, trashed, images)
         } recover: {
             repository.fileURL(for: id)
         }
@@ -266,11 +370,50 @@ final class NotesStore {
             } else {
                 summaries = payload.1
             }
+            lastTrashed = payload.2.map {
+                TrashedNote(
+                    document: $0, wasActive: replacesActive, wasPinned: pinned.contains(id),
+                    images: payload.3)
+            }
+            forget(id)
             return true
         case .failure(let failure):
             publish(.operation(failure))
             return false
         }
+    }
+
+    /// Written again rather than taken out of the Trash, which macOS guards; reopened if it was open.
+    func restore(_ trashed: TrashedNote) async -> Bool {
+        let id = trashed.document.id
+        let title = URL(filePath: id.rawValue).deletingPathExtension().lastPathComponent
+        // A note that took the name meanwhile keeps it, so the pin must not land on that one.
+        let nameIsFree = !summaries.contains { $0.id == id }
+        let source = trashed.document.source
+        // First, so the note never opens on missing pictures.
+        let repository = repository
+        let images = await detached {
+            try repository.restoreImages(trashed.images)
+        } recover: {
+            repository.notesDirectory
+        }
+        if case .failure(let failure) = images {
+            publish(.operation(failure))
+            return false
+        }
+        let restored =
+            if trashed.wasActive {
+                await create(title: title, source: source)
+            } else {
+                await importNotes([.init(title: title, source: source)]) == 1
+            }
+        if restored, trashed.wasPinned, nameIsFree { setPinned(true, id) }
+        return restored
+    }
+
+    private func forget(_ id: NoteID) {
+        history.replace(id, with: nil)
+        setPinned(false, id)
     }
 
     // MARK: - Sync
@@ -316,7 +459,9 @@ final class NotesStore {
             repository.notesDirectory
         }
         guard case .success(let (summaries, document)) = result else { return false }
-        guard isLoaded, repository.notesDirectory == notesDirectory else { return true }
+        guard repository.notesDirectory == notesDirectory else { return true }
+        for id in trashing { forget(id) }
+        guard isLoaded else { return true }
         let touchesActive = preferredID.map { writes[$0] != nil || trashing.contains($0) } ?? false
         if touchesActive, !isDirty, saveTask == nil, preferredID == activeID {
             apply(document, summaries: summaries)
@@ -456,6 +601,7 @@ final class NotesStore {
     private func apply(_ document: NoteDocument?, summaries: [NoteSummary]) {
         pendingCreation = nil
         self.summaries = summaries
+        if let activeID, activeID != document?.id { history.left(activeID) }
         activeID = document?.id
         source = document?.source ?? ""
         editorEpoch &+= 1

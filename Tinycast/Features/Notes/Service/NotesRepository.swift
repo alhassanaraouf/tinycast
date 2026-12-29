@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 struct NotesRepository: Sendable {
     typealias TrashOperation = @Sendable (URL) throws -> Void
@@ -8,6 +10,7 @@ struct NotesRepository: Sendable {
         case unreadable(URL)
         case invalidLocation(URL)
         case io(fileURL: URL, message: String)
+        case notAnImage
 
         var errorDescription: String? {
             switch self {
@@ -19,6 +22,8 @@ struct NotesRepository: Sendable {
                 return String(localized: "The note file is outside the notes folder. (\(fileURL.path))")
             case .io(let fileURL, let message):
                 return String(localized: "Could not access \(fileURL.path): \(message)")
+            case .notAnImage:
+                return String(localized: "Tinycast can't read this image.")
             }
         }
     }
@@ -155,6 +160,104 @@ struct NotesRepository: Sendable {
                 try trashOperation(try validatedFileURL(coordinatedURL))
             }
         }
+    }
+
+    // MARK: - Images
+
+    /// Beside the notes in a folder of its own, which the note listing never enters.
+    static let imagesFolder = "Attachments"
+
+    enum ImageSource: Sendable, Equatable {
+        case file(URL)
+        case data(Data)
+    }
+
+    /// Copies a picture in under a name of its own and returns the destination a note links it by.
+    func addImage(_ image: ImageSource) throws(Failure) -> String {
+        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+        return try mappedError(at: folder) {
+            var data =
+                switch image {
+                case .file(let url): try Data(contentsOf: url, options: .mappedIfSafe)
+                case .data(let data): data
+                }
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                CGImageSourceGetCount(source) > 0, let type = CGImageSourceGetType(source)
+            else { throw Failure.notAnImage }
+            var fileExtension = UTType(type as String)?.preferredFilenameExtension ?? "png"
+            // Pasteboards hand screenshots over as uncompressed TIFF.
+            if case .data = image, type as String != UTType.png.identifier {
+                data = try Self.png(from: source)
+                fileExtension = "png"
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = "\(UUID().uuidString).\(fileExtension)"
+            try data.write(to: folder.appending(path: name), options: .atomic)
+            return "\(Self.imagesFolder)/\(name)"
+        }
+    }
+
+    /// Trashes what only the trashed note linked, and returns the contents for an undo.
+    func trashImages(linkedOnlyBy source: String) -> [String: Data] {
+        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        guard (try? folder.resourceValues(forKeys: keys))?.isSymbolicLink == false,
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+        else { return [:] }
+        let linked = files.filter { file in
+            (try? file.resourceValues(forKeys: keys))?.isRegularFile == true
+                && Self.spellings(of: file).contains {
+                    source.localizedCaseInsensitiveContains("\(Self.imagesFolder)/\($0)")
+                }
+        }
+        // A note that can't be read may link any of them, so then every picture stays.
+        guard !linked.isEmpty, let others = try? list().map({ try load($0.id).source }) else { return [:] }
+        var trashed: [String: Data] = [:]
+        for file in linked {
+            let names = Self.spellings(of: file)
+            guard
+                !others.contains(where: { other in
+                    names.contains(where: other.localizedCaseInsensitiveContains)
+                }),
+                // Mapped, so holding pictures for an undo costs no memory; it outlives the move.
+                let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+                (try? coordinatedWrite(at: file, options: .forDeleting, trashOperation)) != nil
+            else { continue }
+            trashed[file.lastPathComponent] = data
+        }
+        return trashed
+    }
+
+    /// Puts pictures back under their own names, never over one already there.
+    func restoreImages(_ images: [String: Data]) throws(Failure) {
+        guard !images.isEmpty else { return }
+        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+        try mappedError(at: folder) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for (name, data) in images {
+                let file = folder.appending(path: name)
+                guard !FileManager.default.fileExists(atPath: file.path) else { continue }
+                try data.write(to: file, options: .atomic)
+            }
+        }
+    }
+
+    /// A link may carry the name as it is or percent-encoded.
+    private static func spellings(of file: URL) -> [String] {
+        let name = file.lastPathComponent
+        return [name, name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name]
+    }
+
+    private static func png(from source: CGImageSource) throws -> Data {
+        let data = NSMutableData()
+        guard
+            let destination = CGImageDestinationCreateWithData(
+                data, UTType.png.identifier as CFString, 1, nil)
+        else { throw Failure.notAnImage }
+        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        guard CGImageDestinationFinalize(destination) else { throw Failure.notAnImage }
+        return data as Data
     }
 
     func search(

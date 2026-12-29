@@ -8,8 +8,8 @@ final class NotesPanel: NSPanel, AnimatedPanel {
     var onDeleteChord: (() -> Bool)?
     /// The ⌘-letter chords this window claims, by lowercased character.
     var commandChords: [String: () -> Void] = [:]
-    /// The same, for ⌥⌘-letter chords.
-    var optionCommandChords: [String: () -> Void] = [:]
+    /// This window's own commands; false leaves the event to the chords below.
+    var onCommand: ((NoteCommand) -> Bool)?
     /// False for the heading menu, so the editor keeps its caret, reveal and chords beneath it.
     var acceptsKey = true
     var onMouseDown: (() -> Void)?
@@ -46,15 +46,11 @@ final class NotesPanel: NSPanel, AnimatedPanel {
         if super.performKeyEquivalent(with: event) { return true }
         guard !event.isARepeat else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let key = event.charactersIgnoringModifiers?.lowercased()
-        if modifiers == [.command, .option] {
-            guard let key, let chord = optionCommandChords[key] else { return false }
-            chord()
-            return true
-        }
+        if let command = NoteCommand(event: event), onCommand?(command) == true { return true }
         guard modifiers == .command else { return false }
         if Int(event.keyCode) == kVK_Delete { return onDeleteChord?() == true }
-        guard let key, let chord = commandChords[key] else { return false }
+        guard let key = ASCIIKeyboardLayout.chordKey(for: event), let chord = commandChords[String(key)]
+        else { return false }
         chord()
         return true
     }
@@ -84,4 +80,20 @@ final class NotesPanel: NSPanel, AnimatedPanel {
 
     override var canBecomeKey: Bool { acceptsKey && !Self.refusesInheritedKey }
     override var canBecomeMain: Bool { acceptsMain }
+}
+
+extension NoteCommand {
+    @MainActor init?(event: NSEvent) {
+        let modifiers = event.modifierFlags
+        guard !modifiers.isDisjoint(with: [.command, .control]),
+            let key = ASCIIKeyboardLayout.chordKey(for: event)
+        else { return nil }
+        // Plus is Shift-equals on some layouts and a key of its own on others; both zoom in.
+        let isPlus = key == "+" || event.charactersIgnoringModifiers == "+"
+        self.init(
+            chord: Chord(
+                key: isPlus ? "=" : key, command: modifiers.contains(.command),
+                control: modifiers.contains(.control), option: modifiers.contains(.option),
+                shift: !isPlus && modifiers.contains(.shift)))
+    }
 }

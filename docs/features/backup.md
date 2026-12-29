@@ -83,6 +83,7 @@ clipboard/items.jsonl      one clip per line
 clipboard/images/<uuid>.png
 snippets/<name>.md         copied verbatim
 notes/<name>.md            copied verbatim
+notes/Attachments/<name>   the pictures notes link; a restore keeps one already there
 learning/{ranking,emoji,calculator}.json
 ```
 

@@ -94,7 +94,7 @@ an intact folder can sync the deletion of its last file.
 | Content | AI Chat History                                                              | chats without attachments, and the retention setting                  |
 | Content | Dictation                                                                    | `dictation.*` but the model and microphone                            |
 | Content | MCP Servers                                                                  | the server list, without credentials or trust                         |
-| Content | Quicklinks · Notes · Snippets                                                | the items; notes and snippets by file name                            |
+| Content | Quicklinks · Notes · Snippets                                                | the items; notes and snippets by file name; not pictures in notes     |
 | Content | Clipboard Text · Clipboard Images                                            | text by its content, owned images; off until a Mac opts in            |
 | Content | Window Layouts                                                               | custom sizes, layouts and rooms                                       |
 | General | Open at Login · Show in Menu Bar · Appearance · Interface Size · Window Mode | one setting each                                                      |

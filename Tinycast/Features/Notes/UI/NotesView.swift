@@ -2,7 +2,7 @@ import SwiftUI
 
 struct NotesView: View {
     @Environment(NotesCoordinator.self) private var notes
-    /// Measured, since the capsule scales with Interface Size and grows a button while fitting is off.
+    /// Measured, since the button scales with Interface Size.
     @State private var actionsWidth: CGFloat = 0
 
     var body: some View {
@@ -25,8 +25,11 @@ struct NotesView: View {
     private var titleBar: some View {
         HStack(spacing: 0) {
             Color.clear
+                .frame(width: Theme.Size.noteTrafficLightsWidth)
+            if hidesFromSharing { NoteSharingIndicator() }
+            Color.clear
                 .overlay { NoteTitlebarDragRegion(onDoubleClick: notes.moveToTopRight) }
-            NoteTitlebarActions()
+            NoteActionsButton()
                 .onGeometryChange(for: CGFloat.self, of: \.size.width) { actionsWidth = $0 }
         }
         .frame(height: Theme.Size.noteTitlebar)
@@ -34,17 +37,32 @@ struct NotesView: View {
     }
 
     private var title: some View {
+        ViewThatFits(in: .horizontal) {
+            titleText
+                .padding(.horizontal, max(titleLeadingInset, titleTrailingInset))
+            // Too long to centre on the window, it takes the whole lane between lights and button.
+            titleText
+                .frame(maxWidth: .infinity)
+                .padding(.leading, titleLeadingInset)
+                .padding(.trailing, titleTrailingInset)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private var titleText: some View {
         Text(notes.activeTitle)
             .font(Theme.Typography.noteTitle)
             .lineLimit(1)
             .truncationMode(.tail)
-            .padding(.horizontal, titleInset)
-            .allowsHitTesting(false)
     }
 
-    private var titleInset: CGFloat {
-        max(Theme.Size.noteTitleInset, actionsWidth + Theme.Spacing.md)
+    private var hidesFromSharing: Bool { notes.isOn(.hideFromSharing) }
+
+    private var titleLeadingInset: CGFloat {
+        hidesFromSharing ? Theme.Size.noteTitleLeadingInset : Theme.Size.noteTrafficLightsWidth
     }
+
+    private var titleTrailingInset: CGFloat { actionsWidth + Theme.Spacing.md }
 
     @ViewBuilder
     private var content: some View {
@@ -63,7 +81,9 @@ struct NotesView: View {
                 onSourceChange: notes.updateSource,
                 onCharacterCountChange: notes.updateCounts,
                 onFormattingChange: notes.updateFormatting,
-                onReady: notes.editorReady
+                onReady: notes.editorReady,
+                imageDirectory: notes.imageDirectory,
+                onImages: notes.addImages
             )
             if notes.showsFormattingBar {
                 formattingBand
@@ -164,42 +184,34 @@ private final class NoteTitlebarDragView: NSView {
     }
 }
 
-/// The title bar's trailing controls: the launcher's footer capsule, with glyphs instead of pills.
-private struct NoteTitlebarActions: View {
+/// Shown only while Notes hides from shared screens; a click stops hiding.
+private struct NoteSharingIndicator: View {
     @Environment(NotesCoordinator.self) private var notes
 
     var body: some View {
-        HStack(spacing: Theme.Spacing.xxs) {
-            if !notes.fitsWindowToNote {
-                action(
-                    "arrow.up.and.down.text.horizontal", String(localized: "Fit Window to Note"),
-                    String(localized: "Fit Window to Note"), notes.fitWindowToNote)
-            }
-            action(
-                "plus", String(localized: "Create Note"), String(localized: "Create Note  ⌘N"),
-                notes.createNote)
-            action(
-                "rectangle.stack", String(localized: "Browse Notes"),
-                String(localized: "Browse Notes  ⌘P"), notes.searchNotes)
-            action(
-                "folder", String(localized: "Open Notes Folder"),
-                String(localized: "Open Notes Folder  ⌘O"), notes.openNotesFolder)
+        let state = String(localized: "Hide While Screen Sharing on")
+        BarButton(isCompact: true) {
+            notes.perform(.hideFromSharing)
+        } label: {
+            SymbolImage(name: "video.slash.fill", size: Theme.Size.noteGlyph)
         }
+        .accessibilityLabel(state)
+        .help(state + "  ⌥⌘H")
+    }
+}
+
+/// The title bar's one control; everything else lives in the menu it opens.
+private struct NoteActionsButton: View {
+    @Environment(NotesCoordinator.self) private var notes
+
+    var body: some View {
+        BarButton(isCompact: true, action: notes.toggleActionMenu) {
+            SymbolImage(name: "command", size: Theme.Size.noteGlyph)
+        }
+        .accessibilityLabel("Actions")
+        .help("Actions  ⌘K")
         .padding(Theme.Spacing.xs)
         .frosted(in: Capsule())
         .padding(.trailing, Theme.Spacing.md)
-    }
-
-    private func action(
-        _ symbol: String,
-        _ label: String,
-        _ help: String,
-        _ perform: @escaping () -> Void
-    ) -> some View {
-        BarButton(action: perform) {
-            SymbolImage(name: symbol, size: Theme.Size.noteGlyph)
-        }
-        .accessibilityLabel(label)
-        .help(help)
     }
 }

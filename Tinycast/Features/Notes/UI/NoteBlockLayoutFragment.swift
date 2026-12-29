@@ -51,6 +51,8 @@ final class NoteBlockLayoutFragment: NSTextLayoutFragment {
             drawLabel(label, level: level, left: left, top: point.y, in: context)
         case .task(let level, let checked):
             drawBox(level: level, checked: checked, left: left, top: point.y, in: context)
+        case .image(let picture):
+            draw(picture, left: left, top: point.y, in: context)
         }
     }
 
@@ -104,6 +106,27 @@ final class NoteBlockLayoutFragment: NSTextLayoutFragment {
         context.restoreGState()
     }
 
+    /// Shrunk to a container that zooming made narrower; a pending picture holds its place.
+    private func draw(_ picture: NotePicture, left: CGFloat, top: CGFloat, in context: CGContext) {
+        let scale = min(1, containerWidth / picture.size.width)
+        let rect = CGRect(
+            x: left, y: top, width: picture.size.width * scale, height: picture.size.height * scale)
+        context.addPath(
+            CGPath(
+                roundedRect: rect, cornerWidth: min(Theme.Radius.menu, rect.width / 2),
+                cornerHeight: min(Theme.Radius.menu, rect.height / 2), transform: nil))
+        guard let image = picture.image else {
+            context.setFillColor(decoration.fill.cgColor)
+            context.fillPath()
+            return
+        }
+        context.clip()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+    }
+
     private func drawQuoteBars(depth: Int, left: CGFloat, top: CGFloat, in context: CGContext) {
         context.setFillColor(decoration.fill.cgColor)
         let step = Theme.Size.markdownQuoteBar + Theme.Spacing.lg
@@ -152,6 +175,8 @@ final class NoteBlockLayoutFragment: NSTextLayoutFragment {
         context.move(to: CGPoint(x: box.minX + box.width * 0.25, y: box.minY + box.height * 0.55))
         context.addLine(to: CGPoint(x: box.minX + box.width * 0.45, y: box.minY + box.height * 0.75))
         context.addLine(to: CGPoint(x: box.minX + box.width * 0.78, y: box.minY + box.height * 0.30))
+        // A PDF cannot clear, so there the check is drawn in the page's white.
+        context.setStrokeColor(.white)
         context.setBlendMode(.clear)
         context.setLineWidth(Self.checkStroke)
         context.setLineCap(.round)

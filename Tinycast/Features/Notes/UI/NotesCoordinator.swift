@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -7,6 +8,7 @@ final class NotesCoordinator {
     private enum Presentation: Equatable {
         case editor
         case create(source: String)
+        case daily
         case search
         case note(NoteID)
     }
@@ -19,6 +21,8 @@ final class NotesCoordinator {
     @ObservationIgnored private lazy var switcherController = NoteSwitcherWindowController(
         coordinator: self)
     @ObservationIgnored private lazy var headingMenuController = NoteHeadingMenuWindowController(
+        coordinator: self)
+    @ObservationIgnored private lazy var actionMenuController = NoteActionMenuWindowController(
         coordinator: self)
     @ObservationIgnored private var menuBarController: NotesMenuBarController?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -37,9 +41,15 @@ final class NotesCoordinator {
     private(set) var formatting = NoteFormatting.plain
     private(set) var isFormattingBarExpanded: Bool
     private(set) var fitsWindowToNote: Bool
+    @ObservationIgnored private(set) var zoom: Double
+    /// A second ⌃X while the first still runs would trash a file that is already gone.
+    @ObservationIgnored private var isTrashing = false
     private(set) var isHeadingMenuPresented = false
     /// A press closes the menu before its button fires, so the button must not reopen it.
     @ObservationIgnored private var headingMenuWasOpenAtPress = false
+    @ObservationIgnored private var actionMenuWasOpenAtPress = false
+    /// A rename asked for from the editor goes back to it instead of leaving the list open.
+    @ObservationIgnored private var renameReturnsToEditor = false
     /// The heading button in the panel's flipped content space, reported by the bar as it lays out.
     @ObservationIgnored var headingButtonFrame: CGRect = .zero
     private var switcherRename = NoteSwitcherRenameState()
@@ -47,6 +57,7 @@ final class NotesCoordinator {
 
     @ObservationIgnored private let saveFormattingBarExpanded: @Sendable (Bool) -> Void
     @ObservationIgnored private let saveFitsWindowToNote: @Sendable (Bool) -> Void
+    @ObservationIgnored private let saveZoom: @Sendable (Double) -> Void
 
     init(
         store: NotesStore,
@@ -56,7 +67,9 @@ final class NotesCoordinator {
         isFormattingBarExpanded: Bool = false,
         saveFormattingBarExpanded: @escaping @Sendable (Bool) -> Void = { _ in },
         fitsWindowToNote: Bool = true,
-        saveFitsWindowToNote: @escaping @Sendable (Bool) -> Void = { _ in }
+        saveFitsWindowToNote: @escaping @Sendable (Bool) -> Void = { _ in },
+        zoom: Double = 1,
+        saveZoom: @escaping @Sendable (Double) -> Void = { _ in }
     ) {
         self.store = store
         self.settings = settings
@@ -66,6 +79,8 @@ final class NotesCoordinator {
         self.saveFormattingBarExpanded = saveFormattingBarExpanded
         self.fitsWindowToNote = fitsWindowToNote
         self.saveFitsWindowToNote = saveFitsWindowToNote
+        self.zoom = Self.zoom(from: zoom, steps: 0)
+        self.saveZoom = saveZoom
         store.onIssue = { [weak self] issue in self?.present(issue) }
     }
 
@@ -95,10 +110,20 @@ final class NotesCoordinator {
     var rendersMarkdown: Bool { settings.notesRendersMarkdown }
     var showsFormattingBar: Bool { settings.notesRendersMarkdown && settings.notesShowsFormattingBar }
     var isSearching: Bool { store.isSearching }
-    var visibleNotes: [NoteSummary] {
-        store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? store.summaries : store.searchResults.map(\.summary)
+    /// Best effort: macOS has no public way to stop every ScreenCaptureKit client.
+    var windowSharing: NSWindow.SharingType {
+        settings.notesHidesWhileScreenSharing ? .none : .readOnly
     }
+    var visibleNotes: [NoteSummary] {
+        guard store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return store.searchResults.map(\.summary)
+        }
+        guard !store.pinned.isEmpty else { return store.summaries }
+        return store.summaries.filter { isPinned($0.id) } + store.summaries.filter { !isPinned($0.id) }
+    }
+
+    func isPinned(_ id: NoteID) -> Bool { store.pinned.contains(id) }
+
     var switcherEditingID: NoteID? { switcherRename.id }
     var isRenamingSwitcherNote: Bool { switcherRename.isActive }
     var switcherTitleDraftBinding: Binding<String> {
@@ -110,7 +135,8 @@ final class NotesCoordinator {
     func applyEnabled() {
         enablementGeneration &+= 1
         let generation = enablementGeneration
-        appIndex.setCommandsVisible([.showNotes, .createNote, .searchNotes], settings.notesEnabled)
+        appIndex.setCommandsVisible(
+            [.showNotes, .createNote, .dailyNote, .searchNotes], settings.notesEnabled)
         applyMenuBarItem()
         guard !settings.notesEnabled else { return }
         presentationGeneration &+= 1
@@ -119,6 +145,7 @@ final class NotesCoordinator {
         loadTask = nil
         operationTask?.cancel()
         closeHeadingMenu()
+        actionMenuController.hide()
         closeSwitcher(focusEditor: false)
         windowController.hide(restoreFocus: false)
         Task { [weak self] in
@@ -134,6 +161,10 @@ final class NotesCoordinator {
         guard shows != (menuBarController != nil) else { return }
         menuBarController?.remove()
         menuBarController = shows ? NotesMenuBarController(coordinator: self) : nil
+    }
+
+    func applyScreenSharing() {
+        windowController.applySharing()
     }
 
     /// Quit waits on this so the 300 ms autosave debounce cannot swallow the last edit.
@@ -157,6 +188,11 @@ final class NotesCoordinator {
         request(.create(source: text))
     }
 
+    /// Today's note, created the first time it is asked for.
+    func openDailyNote() {
+        request(.daily)
+    }
+
     func searchNotes() {
         request(.search)
     }
@@ -169,9 +205,232 @@ final class NotesCoordinator {
         core.deepLinkCoordinator.copyLink(toNote: id)
     }
 
+    func openActionMenu() {
+        guard settings.notesEnabled, store.isLoaded else { return }
+        closeHeadingMenu()
+        windowController.presentActionMenu(
+            actionMenuController, commands: NoteCommand.allCases.filter(isAvailable))
+    }
+
+    /// The title bar's button, whose own press has already closed an open menu.
+    func toggleActionMenu() {
+        guard !actionMenuWasOpenAtPress else {
+            actionMenuWasOpenAtPress = false
+            return
+        }
+        openActionMenu()
+    }
+
+    func isAvailable(_ command: NoteCommand) -> Bool {
+        guard !command.needsNote || hasActiveNote else { return false }
+        switch command {
+        case .formatting: return showsFormattingBar
+        case .fitWindow: return !fitsWindowToNote
+        case .back: return store.canStep(.back)
+        case .forward: return store.canStep(.forward)
+        case .moveLineUp, .moveLineDown: return rendersMarkdown
+        case .zoomIn: return zoom < Self.zoomRange.upperBound
+        case .zoomOut: return zoom > Self.zoomRange.lowerBound
+        case .actualSize: return zoom != 1
+        default: return true
+        }
+    }
+
+    @discardableResult
+    func perform(_ command: NoteCommand) -> Bool {
+        guard isAvailable(command) else { return false }
+        switch command {
+        case .create: createNote()
+        case .daily: openDailyNote()
+        case .browse: searchNotes()
+        case .back: step(.back)
+        case .forward: step(.forward)
+        case .find: windowController.find()
+        case .reload: reloadNote()
+        case .rename, .duplicate, .pin, .copyMarkdown, .copyPlainText, .copyHTML, .copyDeepLink,
+            .export, .trash:
+            if let id = store.activeID { perform(command, on: id) }
+        case .moveLineUp: format(.moveLines(up: true))
+        case .moveLineDown: format(.moveLines(up: false))
+        case .zoomIn: setZoom(Self.zoom(from: zoom, steps: 1))
+        case .zoomOut: setZoom(Self.zoom(from: zoom, steps: -1))
+        case .actualSize: setZoom(1)
+        case .openFolder: openNotesFolder()
+        case .formatting: toggleFormattingBar()
+        case .hideFromSharing: toggleScreenSharing()
+        case .fitWindow: fitWindowToNote()
+        }
+        return true
+    }
+
+    private func perform(_ command: NoteCommand, on id: NoteID) {
+        switch command {
+        case .rename: renameNote(id)
+        case .duplicate: duplicateNote(id)
+        case .pin: togglePin(id)
+        case .copyMarkdown: copyNote(id, as: .markdown)
+        case .copyPlainText: copyNote(id, as: .plainText)
+        case .copyHTML: copyNote(id, as: .html)
+        case .export: exportNote(id)
+        case .copyDeepLink: copyDeepLink(to: id)
+        case .trash: trash(id)
+        default: break
+        }
+    }
+
+    /// The menu states these as checkmarks rather than changing the row's title.
+    func isOn(_ command: NoteCommand) -> Bool {
+        switch command {
+        case .formatting: isFormattingBarExpanded
+        case .hideFromSharing: settings.notesHidesWhileScreenSharing
+        case .pin: (isSwitcherPresented ? switcherSelection : store.activeID).map(isPinned) ?? false
+        default: false
+        }
+    }
+
+    var isActionMenuPresented: Bool { actionMenuController.isPresented }
+
+    func openSwitcherActionMenu() {
+        guard isSwitcherPresented, !switcherRename.isActive,
+            let note = visibleNotes.first(where: { $0.id == switcherSelection })
+        else { return }
+        let perform: (NoteCommand) -> Void = { [weak self] in self?.perform($0, on: note.id) }
+        switcherController.presentActionMenu(
+            actionMenuController, header: note.displayTitle, perform: perform)
+    }
+
+    func performOnSwitcherNote(_ command: NoteCommand) -> Bool {
+        guard isSwitcherPresented, !switcherRename.isActive, command.actsOnListedNote,
+            let id = switcherSelection
+        else { return false }
+        perform(command, on: id)
+        return true
+    }
+
+    /// Clicking past the menu leaves the list under it too, unless the click landed in the list.
+    func actionMenuDismissed(leaving host: NSWindow?) {
+        guard switcherController.isPanel(host), !switcherController.isKey else { return }
+        closeSwitcher(focusEditor: false)
+    }
+
+    /// The setting's own observer applies it, so the menu, Settings and the file share one path.
+    private func toggleScreenSharing() {
+        settings.notesHidesWhileScreenSharing.toggle()
+        core.showMessage(
+            settings.notesHidesWhileScreenSharing
+                ? String(localized: "Hide While Screen Sharing on")
+                : String(localized: "Hide While Screen Sharing off"))
+    }
+
+    private func copyNote(_ id: NoteID, as format: NoteTextFormat) {
+        runOperation { [weak self] _ in
+            guard let self, let source = await store.currentSource(of: id), !Task.isCancelled,
+                Paster.copyPlainText(format.render(source))
+            else { return }
+            core.showMessage(String(localized: "Note copied"))
+        }
+    }
+
+    /// The panel's own format menu picks the type, which comes back as the file's extension.
+    private func exportNote(_ id: NoteID) {
+        guard let note = store.summaries.first(where: { $0.id == id }) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes =
+            [UTType(filenameExtension: "md"), .plainText, .pdf].compactMap(\.self)
+        panel.showsContentTypes = true
+        // A title may hold a slash or a colon, neither of which a file name can.
+        let title = id == store.activeID ? store.activeTitle : note.displayTitle
+        panel.nameFieldStringValue = title.replacing(/[\/:]/, with: "-")
+        panel.sharingType = windowSharing
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        runOperation { [weak self] _ in
+            guard let self, let source = await store.currentSource(of: id) else { return }
+            let data: Data? =
+                switch url.pathExtension.lowercased() {
+                case "pdf": await NotePDF.data(source: source, imageDirectory: store.notesDirectory)
+                case "txt": Data(NoteTextFormat.plainText.render(source).utf8)
+                default: Data(source.utf8)
+                }
+            do {
+                guard let data else { throw CocoaError(.fileWriteUnknown) }
+                try data.write(to: url, options: .atomic)
+                core.showMessage(String(localized: "Note exported"))
+            } catch {
+                core.showMessage(String(localized: "The note could not be exported."), tone: .danger)
+            }
+        }
+    }
+
+    private func togglePin(_ id: NoteID) {
+        let isPinned = !isPinned(id)
+        store.setPinned(isPinned, id)
+        core.showMessage(
+            isPinned ? String(localized: "Note pinned") : String(localized: "Note unpinned"))
+    }
+
+    /// Unsaved edits are written first, so reloading can only bring in what changed on disk.
+    private func reloadNote() {
+        runOperation { [weak self] _ in
+            guard let self, await store.flush(), await store.reload(), !Task.isCancelled else { return }
+            core.showMessage(String(localized: "Note reloaded"))
+        }
+    }
+
+    private func step(_ direction: NoteHistory.Direction) {
+        runOperation { [weak self] generation in
+            guard let self else { return }
+            let stepped = await store.step(direction) { [weak self] in
+                self?.permitsCompletion(generation) ?? false
+            }
+            guard stepped, settings.notesEnabled, !Task.isCancelled, permitsCompletion(generation)
+            else { return }
+            windowController.show(focusEditor: true)
+        }
+    }
+
+    private static let zoomRange = 0.6...2.5
+
+    /// In whole tenths, so stepping back always lands on 100% again.
+    static func zoom(from zoom: Double, steps: Int) -> Double {
+        let stepped = ((zoom * 10).rounded() + Double(steps)) / 10
+        return min(zoomRange.upperBound, max(zoomRange.lowerBound, stepped))
+    }
+
+    private func setZoom(_ updated: Double) {
+        zoom = updated
+        saveZoom(updated)
+        windowController.applyZoom()
+        let percent = updated.formatted(.percent.precision(.fractionLength(0)))
+        core.showMessage(String(localized: "Zoom \(percent)"))
+    }
+
+    private func duplicateNote(_ id: NoteID) {
+        runOperation { [weak self] generation in
+            guard let self else { return }
+            guard await store.duplicate(id), settings.notesEnabled, !Task.isCancelled,
+                permitsCompletion(generation)
+            else { return }
+            closeSwitcher()
+            windowController.show(focusEditor: true)
+            // The copy reads exactly like the original, so only this says it happened.
+            core.showMessage(String(localized: "Note duplicated"))
+        }
+    }
+
+    private func renameNote(_ id: NoteID) {
+        guard let note = store.summaries.first(where: { $0.id == id }) else { return }
+        let fromEditor = !isSwitcherPresented
+        if fromEditor { openSwitcher() }
+        guard isSwitcherPresented else { return }
+        beginSwitcherRename(note)
+        renameReturnsToEditor = fromEditor
+    }
+
     func openSwitcher() {
         guard settings.notesEnabled, store.isLoaded else { return }
         closeHeadingMenu()
+        actionMenuController.hide()
         if isSwitcherPresented {
             switcherFocusRevision &+= 1
             return
@@ -185,6 +444,7 @@ final class NotesCoordinator {
     func closeSwitcher(focusEditor: Bool = true) {
         guard isSwitcherPresented || !store.searchQuery.isEmpty else { return }
         switcherRename.cancel()
+        renameReturnsToEditor = false
         isSwitcherPresented = false
         switcherSelection = nil
         store.cancelSearch()
@@ -194,6 +454,7 @@ final class NotesCoordinator {
 
     func hide() {
         closeHeadingMenu()
+        actionMenuController.hide()
         presentationGeneration &+= 1
         pendingPresentation = nil
         closeSwitcher(focusEditor: false)
@@ -248,19 +509,28 @@ final class NotesCoordinator {
 
     /// Renaming edits the filename, so the field starts from that and never from a derived line.
     func beginSwitcherRename(_ summary: NoteSummary) {
+        renameReturnsToEditor = false
         switcherRename.begin(id: summary.id, title: summary.title)
     }
 
     func commitSwitcherRename() {
         guard let committed = switcherRename.commit() else { return }
         rename(committed.id, to: committed.title)
-        switcherFocusRevision &+= 1
+        finishSwitcherRename()
     }
 
     func cancelSwitcherRename() {
         guard switcherRename.isActive else { return }
         switcherRename.cancel()
-        switcherFocusRevision &+= 1
+        finishSwitcherRename()
+    }
+
+    private func finishSwitcherRename() {
+        if renameReturnsToEditor {
+            closeSwitcher()
+        } else {
+            switcherFocusRevision &+= 1
+        }
     }
 
     func select(_ id: NoteID) {
@@ -306,17 +576,16 @@ final class NotesCoordinator {
     }
 
     func trash(_ id: NoteID) {
-        guard let title = store.summaries.first(where: { $0.id == id })?.displayTitle else { return }
+        guard !isTrashing, let note = store.summaries.first(where: { $0.id == id }) else { return }
+        let title = id == store.activeID ? store.activeTitle : note.displayTitle
+        isTrashing = true
         runOperation { [weak self] generation in
             guard let self else { return }
-            let confirmed = await core.confirm(
-                title: String(localized: "Move “\(title)” to Trash?"),
-                message: String(localized: "You can recover it from the Trash in Finder."),
-                symbol: nil,
-                confirmTitle: String(localized: "Move to Trash"))
-            guard confirmed, settings.notesEnabled, !Task.isCancelled else { return }
             let switcherOrder = visibleNotes.map(\.id)
             let removed = await store.trash(id)
+            isTrashing = false
+            // Said even when a newer operation has taken over: this is the only offer to undo.
+            if removed { reportTrashed(title) }
             guard removed, settings.notesEnabled, !Task.isCancelled else {
                 if !settings.notesEnabled { store.stop() }
                 return
@@ -329,6 +598,32 @@ final class NotesCoordinator {
             if store.summaries.isEmpty { closeSwitcher(focusEditor: false) }
             guard permitsCompletion(generation) else { return }
             windowController.show(focusEditor: !isSwitcherPresented)
+        }
+    }
+
+    /// The HUD is no Notes window, so while those hide from sharing it leaves the title out.
+    private func reportTrashed(_ title: String) {
+        let trashed = store.lastTrashed
+        core.showMessage(
+            settings.notesHidesWhileScreenSharing
+                ? String(localized: "Moved to Trash")
+                : String(localized: "Moved “\(title)” to Trash"),
+            action: trashed.map { trashed in
+                (String(localized: "Undo"), { [weak self] in self?.restore(trashed) })
+            })
+    }
+
+    private func restore(_ trashed: NotesStore.TrashedNote) {
+        guard settings.notesEnabled else { return }
+        runOperation { [weak self] generation in
+            guard let self, await store.restore(trashed) else { return }
+            core.showMessage(String(localized: "Note restored"))
+            guard settings.notesEnabled, !Task.isCancelled, permitsCompletion(generation) else { return }
+            if isSwitcherPresented {
+                switcherSelection = trashed.document.id
+            } else {
+                windowController.show(focusEditor: true)
+            }
         }
     }
 
@@ -369,6 +664,12 @@ final class NotesCoordinator {
         fitsWindowToNote = true
         saveFitsWindowToNote(true)
         windowController.fitToEditor()
+    }
+
+    var imageDirectory: URL { store.notesDirectory }
+
+    func addImages(_ images: [NotesRepository.ImageSource]) async -> [String] {
+        await store.addImages(images)
     }
 
     func updateSource(_ source: String) {
@@ -437,6 +738,10 @@ final class NotesCoordinator {
 
     func noteWindowMouseDown() {
         headingMenuWasOpenAtPress = isHeadingMenuPresented
+        actionMenuWasOpenAtPress = actionMenuController.isPresented
+        actionMenuController.hide()
+        // Hidden here, the menu no longer reports the click that leaves the list beneath it.
+        if actionMenuWasOpenAtPress { closeSwitcher(focusEditor: false) }
         closeHeadingMenu()
     }
 
@@ -447,6 +752,7 @@ final class NotesCoordinator {
     private func request(_ presentation: Presentation) {
         guard settings.notesEnabled else { return }
         closeHeadingMenu()
+        actionMenuController.hide()
         pendingPresentation = presentation
         guard loadTask == nil else { return }
         let generation = enablementGeneration
@@ -484,6 +790,8 @@ final class NotesCoordinator {
             windowController.show(focusEditor: true)
         case .create(let source):
             await showEditor { await store.create(source: source) }
+        case .daily:
+            await showEditor { await store.open(titled: NoteTitle.daily(on: .now, in: .current)) }
         case .note(let id):
             await showEditor { await store.select(id) }
         case .search:

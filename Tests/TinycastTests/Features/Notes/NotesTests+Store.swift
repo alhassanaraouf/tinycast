@@ -66,6 +66,31 @@ extension NotesSuite.NotesTests {
         #expect(try session.savedSource(for: first) == "draft that outlives a switch")
     }
 
+    @Test func duplicatingCopiesTheLiveDraftAndLeavesTheOriginalSaved() async throws {
+        let session = try NoteSession()
+        let store = session.store
+        let unnamed = try await session.create(source: "first")
+        store.updateSource("unsaved draft")
+
+        #expect(await store.duplicate(unnamed))
+        #expect(store.activeID?.rawValue == "Untitled 2.md")
+        #expect(store.source == "unsaved draft")
+        #expect(try session.savedSource(for: unnamed) == "unsaved draft")
+
+        let copy = try #require(store.activeID)
+        let plan = try #require(await store.rename(copy, to: "Plan"))
+        #expect(await store.select(unnamed))
+        #expect(await store.duplicate(plan))
+        #expect(store.source == "unsaved draft")
+        #expect(store.activeID?.rawValue == "Plan 2.md")
+    }
+
+    @Test func duplicatingAMissingNoteDoesNothing() async throws {
+        let session = try NoteSession()
+        #expect(await !session.store.duplicate(NoteID(rawValue: "Gone.md")))
+        #expect(session.store.summaries.isEmpty)
+    }
+
     @Test func creatingANoteSavesAnEditDuringCreation() async throws {
         let session = try NoteSession()
         let first = try await session.create()
@@ -122,6 +147,129 @@ extension NotesSuite.NotesTests {
 
         #expect(FileManager.default.fileExists(atPath: session.files.trashed(project).path))
         #expect(session.store.activeID == active)
+    }
+
+    @Test func theDailyNoteIsCreatedOnceADayUnderTheLocalDate() async throws {
+        let date = try Date("2026-12-29T22:30:00Z", strategy: .iso8601)
+        let title = NoteTitle.daily(on: date, in: try #require(TimeZone(identifier: "Africa/Cairo")))
+        #expect(title == "2026-12-30")
+        let session = try NoteSession()
+        let store = session.store
+        _ = try await session.create(source: "other")
+
+        #expect(await store.open(titled: title))
+        #expect(store.activeID == NoteID(rawValue: "2026-12-30.md"))
+        store.updateSource("plan")
+        let other = try #require(store.summaries.first { $0.id != store.activeID })
+        #expect(await store.select(other.id))
+
+        #expect(await store.open(titled: title))
+        #expect(store.source == "plan")
+        #expect(store.summaries.count == 2)
+    }
+
+    @Test func undoingATrashRestoresTheNameTextPinAndWhichNoteWasOpen() async throws {
+        let session = try NoteSession()
+        let store = session.store
+        let project = try session.repository.create(title: "Project", source: "plan").id
+        let active = try await session.create(source: "open")
+        store.setPinned(true, project)
+
+        #expect(await store.trash(project))
+        #expect(store.pinned.isEmpty)
+        #expect(await store.restore(try #require(store.lastTrashed)))
+        #expect(try session.savedSource(for: project) == "plan")
+        #expect(store.pinned == [project])
+        #expect(store.activeID == active)
+
+        #expect(await store.trash(active))
+        #expect(store.activeID == project)
+        #expect(await store.restore(try #require(store.lastTrashed)))
+        #expect(store.activeID == active)
+        #expect(store.source == "open")
+    }
+
+    @Test func trashingANoteTakesOnlyItsOwnPicturesAndUndoBringsThemBack() async throws {
+        let session = try NoteSession()
+        let repository = session.repository
+        let store = session.store
+        let own = try repository.addImage(.data(ImageFixture.png))
+        let shared = try repository.addImage(.data(ImageFixture.png))
+        let unlinked = try repository.addImage(.data(ImageFixture.png))
+        let spaced = "Attachments/my shot.png"
+        try ImageFixture.png.write(to: repository.notesDirectory.appending(path: spaced))
+        func exists(_ path: String) -> Bool {
+            FileManager.default.fileExists(atPath: repository.notesDirectory.appending(path: path).path)
+        }
+        _ = try await session.create(source: "keeps ![](\(shared)) amid text")
+        let source = "![](\(own))\n![](\(shared))\n![](Attachments/my%20shot.png)"
+        let id = try repository.create(title: "Shots", source: source).id
+
+        #expect(await store.trash(id))
+        #expect(!exists(own) && !exists(spaced))
+        #expect(exists(shared) && exists(unlinked))
+        let picture = NoteID(rawValue: URL(filePath: own).lastPathComponent)
+        #expect(FileManager.default.fileExists(atPath: session.files.trashed(picture).path))
+
+        #expect(await store.restore(try #require(store.lastTrashed)))
+        #expect(try session.savedSource(for: id) == source)
+        #expect(
+            try Data(contentsOf: repository.notesDirectory.appending(path: own)) == ImageFixture.png)
+        #expect(exists(spaced))
+    }
+
+    @Test func anUnreadableNoteKeepsEveryPictureInPlace() async throws {
+        let session = try NoteSession()
+        let repository = session.repository
+        let own = try repository.addImage(.data(ImageFixture.png))
+        let id = try await session.create(source: "![](\(own))")
+        try Data([0xFF, 0xFE, 0xFF]).write(to: repository.fileURL(for: NoteID(rawValue: "Odd.md")))
+        try repository.trash(id: id)
+
+        #expect(repository.trashImages(linkedOnlyBy: "![](\(own))").isEmpty)
+        #expect(
+            FileManager.default.fileExists(
+                atPath: repository.notesDirectory.appending(path: own).path))
+    }
+
+    @Test func anUndoneTrashNeverPinsANoteThatTookItsName() async throws {
+        let session = try NoteSession()
+        let store = session.store
+        let id = try await session.create(source: "first")
+        store.setPinned(true, id)
+        #expect(await store.trash(id))
+        let trashed = try #require(store.lastTrashed)
+        #expect(try await session.create(source: "second") == id)
+
+        #expect(await store.restore(trashed))
+
+        #expect(try session.savedSource(for: id) == "second")
+        #expect(store.source == "first")
+        #expect(store.pinned.isEmpty)
+    }
+
+    @Test func pinsAndHistoryFollowARenameAndForgetATrashedNote() async throws {
+        let session = try NoteSession()
+        let store = session.store
+        let first = try await session.create(source: "first")
+        let second = try await session.create(source: "second")
+        let third = try await session.create(source: "third")
+        #expect(!store.canStep(.forward))
+        store.setPinned(true, first)
+        let renamed = try #require(await store.rename(first, to: "Renamed"))
+        #expect(store.pinned == [renamed])
+
+        #expect(await store.step(.back))
+        #expect(store.activeID == second)
+        #expect(await store.step(.back))
+        #expect(store.activeID == renamed)
+        #expect(!store.canStep(.back))
+        #expect(await store.step(.forward))
+        #expect(await store.trash(third))
+        #expect(!store.canStep(.forward))
+        #expect(await store.step(.back))
+        #expect(await store.select(second))
+        #expect(!store.canStep(.forward))
     }
 
     @Test func trashingTheLastNoteLeavesAUsableEmptyCollection() async throws {

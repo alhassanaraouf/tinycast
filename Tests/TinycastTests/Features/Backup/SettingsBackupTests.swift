@@ -82,6 +82,7 @@ extension BackupSuite {
             ("notesRendersMarkdown", .notesRendersMarkdown),
             ("notesShowsFormattingBar", .notesShowsFormattingBar),
             ("notesShowsInMenuBar", .notesShowsInMenuBar),
+            ("notesHidesWhileScreenSharing", .notesHidesWhileScreenSharing),
             ("clipboardEnabled", .clipboardEnabled),
             ("emojiEnabled", .emojiEnabled),
             ("emojiGridColumns", .emojiGridColumns)

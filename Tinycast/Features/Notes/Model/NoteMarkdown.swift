@@ -17,6 +17,8 @@ struct NoteMarkdown: Sendable, Equatable {
             case code
             /// A row of a GFM table, which stays literal: no inline spans, no block syntax.
             case table
+            /// A picture alone on its line; one amid text stays literal.
+            case image(alt: String, destination: String)
 
             var isList: Bool {
                 switch self {

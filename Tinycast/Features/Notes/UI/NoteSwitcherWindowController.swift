@@ -6,7 +6,7 @@ import SwiftUI
 final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
     private unowned let coordinator: NotesCoordinator
     private var panel: NotesPanel?
-    private var height = Theme.Size.noteSwitcher.height
+    private var contentHeight = Theme.Size.noteSwitcher.height
 
     init(coordinator: NotesCoordinator) {
         self.coordinator = coordinator
@@ -15,6 +15,7 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
     func show(under host: NSWindow) {
         let panel = ensurePanel()
         anchor(panel, under: host)
+        panel.sharingType = host.sharingType
         if panel.parent !== host {
             panel.parent?.removeChildWindow(panel)
             host.addChildWindow(panel, ordered: .above)
@@ -22,6 +23,20 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         panel.invalidateShadow()
     }
+
+    func presentActionMenu(
+        _ menu: NoteActionMenuWindowController, header: String,
+        perform: @escaping (NoteCommand) -> Void
+    ) {
+        guard let panel, panel.isVisible else { return }
+        menu.show(
+            NoteCommand.allCases.filter(\.actsOnListedNote), header: header, under: panel,
+            perform: perform)
+    }
+
+    func isPanel(_ window: NSWindow?) -> Bool { panel != nil && window === panel }
+
+    var isKey: Bool { panel?.isKeyWindow == true }
 
     func hide() {
         guard let panel else { return }
@@ -33,7 +48,8 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
 
     /// Closes like a popover; focus stays where the click landed.
     func windowDidResignKey(_ notification: Notification) {
-        guard coordinator.isSwitcherPresented else { return }
+        // Its own ⌘K menu takes key without leaving the list.
+        guard coordinator.isSwitcherPresented, !coordinator.isActionMenuPresented else { return }
         coordinator.closeSwitcher(focusEditor: false)
     }
 
@@ -55,9 +71,11 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
         let dismiss: () -> Void = { [weak coordinator] in coordinator?.closeSwitcher() }
         panel.onEscape = dismiss
         panel.onDeleteChord = { [weak coordinator] in coordinator?.handleDeleteShortcut() ?? false }
+        panel.onCommand = { [weak coordinator] in coordinator?.performOnSwitcherNote($0) ?? false }
         // The note window is not key while this is up, so its dismissal chords have to work here.
         panel.commandChords = [
             "n": { [weak coordinator] in coordinator?.createNote() },
+            "k": { [weak coordinator] in coordinator?.openSwitcherActionMenu() },
             "w": dismiss,
             "p": dismiss
         ]
@@ -66,18 +84,17 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func anchor(_ panel: NotesPanel, under host: NSWindow) {
-        let size = CGSize(width: Theme.Size.noteSwitcher.width, height: height)
-        let host = host.frame
-        let origin = CGPoint(
-            x: host.midX - size.width / 2,
-            y: host.maxY - Theme.Size.noteTitlebar - Theme.Size.noteSwitcherDrop - size.height)
+        let area = NotesWindowController.menuArea(in: host)
+        let size = CGSize(
+            width: Theme.Size.noteSwitcher.width,
+            height: min(area.height, Theme.Size.noteSearchHeight + contentHeight))
+        let origin = CGPoint(x: area.midX - size.width / 2, y: area.maxY - size.height)
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
     }
 
     private func resize(toContentHeight content: CGFloat) {
-        let fitted = min(Theme.Size.noteSwitcher.height, Theme.Size.noteSearchHeight + content)
-        guard abs(fitted - height) > 0.5 else { return }
-        height = fitted
+        guard abs(content - contentHeight) > 0.5 else { return }
+        contentHeight = content
         guard let panel, let host = panel.parent else { return }
         anchor(panel, under: host)
         panel.invalidateShadow()

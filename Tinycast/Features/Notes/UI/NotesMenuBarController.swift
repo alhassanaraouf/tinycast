@@ -11,6 +11,7 @@ final class NotesMenuBarController: NSObject {
         super.init()
         status.autosaveName = "Notes"
         menu.addItem(item(.createNote, action: #selector(createNote)))
+        menu.addItem(item(.dailyNote, action: #selector(openDailyNote)))
         menu.addItem(item(.searchNotes, action: #selector(searchNotes)))
         guard let button = status.button else { return }
         button.image = NSImage(
@@ -44,6 +45,10 @@ final class NotesMenuBarController: NSObject {
 
     @objc private func createNote() {
         coordinator.createNote()
+    }
+
+    @objc private func openDailyNote() {
+        coordinator.openDailyNote()
     }
 
     @objc private func searchNotes() {
