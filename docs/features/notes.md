@@ -315,7 +315,8 @@ decoration on its line, and the caret's line shows the link like any other raw l
 
 `NoteImages` reads only relative destinations that resolve inside the notes folder, so a note can neither
 fetch a URL nor show another file; those lines stay text, as does a missing picture. It decodes off the
-main actor and holds the space meanwhile. A picture is at most 408 by 480 points, the text width of the
+main actor, one picture at a time, and holds the space meanwhile. A decoded picture is kept compressed at
+960 pixels and decoded again as it is drawn, so a note of thirty photos holds about 10 MB, not 85. A picture is at most 408 by 480 points, the text width of the
 narrowest window, so a resize never lays it out again.
 
 **Trashing a note trashes the pictures only it links**, and Undo puts them back. A picture stays while

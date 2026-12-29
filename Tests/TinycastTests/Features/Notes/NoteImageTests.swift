@@ -87,6 +87,19 @@ extension NotesSuite {
             #expect(editor.text.string == source)
         }
 
+        @Test(arguments: [(CGImageAlphaInfo.noneSkipLast, "public.jpeg"), (.premultipliedLast, "public.png")])
+        func aHeldPictureIsCompressedAndKeepsItsTransparency(
+            alpha: CGImageAlphaInfo, type: String
+        ) async throws {
+            let context = try #require(
+                CGContext(
+                    data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: alpha.rawValue))
+            let compact = await NoteImages.compact(try #require(context.makeImage()))
+            #expect(compact.utType as String? == type)
+            #expect(CGSize(width: compact.width, height: compact.height) == CGSize(width: 300, height: 200))
+        }
+
         @Test(arguments: [
             "Attachments/gone.png", "../secret.png", "https://example.com/a.png", "/etc/a.png"
         ])
