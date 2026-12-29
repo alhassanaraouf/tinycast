@@ -167,6 +167,10 @@ struct NotesRepository: Sendable {
     /// Beside the notes in a folder of its own, which the note listing never enters.
     static let imagesFolder = "Attachments"
 
+    var imagesDirectory: URL {
+        notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+    }
+
     enum ImageSource: Sendable, Equatable {
         case file(URL)
         case data(Data)
@@ -174,7 +178,7 @@ struct NotesRepository: Sendable {
 
     /// Copies a picture in under a name of its own and returns the destination a note links it by.
     func addImage(_ image: ImageSource) throws(Failure) -> String {
-        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+        let folder = imagesDirectory
         return try mappedError(at: folder) {
             var data =
                 switch image {
@@ -199,26 +203,24 @@ struct NotesRepository: Sendable {
 
     /// Trashes what only the trashed note linked, and returns the contents for an undo.
     func trashImages(linkedOnlyBy source: String) -> [String: Data] {
-        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard (try? folder.resourceValues(forKeys: keys))?.isSymbolicLink == false,
-            let files = try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-        else { return [:] }
-        let linked = files.filter { file in
-            (try? file.resourceValues(forKeys: keys))?.isRegularFile == true
-                && Self.spellings(of: file).contains {
+        guard let files = try? imageFiles() else { return [:] }
+        return trashUnlinked(
+            files.filter { file in
+                Self.spellings(of: file).contains {
                     source.localizedCaseInsensitiveContains("\(Self.imagesFolder)/\($0)")
                 }
-        }
+            })
+    }
+
+    private func trashUnlinked(_ files: [URL]) -> [String: Data] {
         // A note that can't be read may link any of them, so then every picture stays.
-        guard !linked.isEmpty, let others = try? list().map({ try load($0.id).source }) else { return [:] }
+        guard !files.isEmpty, let notes = try? list().map({ try load($0.id).source }) else { return [:] }
         var trashed: [String: Data] = [:]
-        for file in linked {
+        for file in files {
             let names = Self.spellings(of: file)
             guard
-                !others.contains(where: { other in
-                    names.contains(where: other.localizedCaseInsensitiveContains)
+                !notes.contains(where: { note in
+                    names.contains(where: note.localizedCaseInsensitiveContains)
                 }),
                 // Mapped, so holding pictures for an undo costs no memory; it outlives the move.
                 let data = try? Data(contentsOf: file, options: .mappedIfSafe),
@@ -229,10 +231,71 @@ struct NotesRepository: Sendable {
         return trashed
     }
 
+    /// Throws when the folder is missing or a link, which would lead outside the notes folder.
+    private func imageFiles() throws -> [URL] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        let folder = imagesDirectory
+        guard try folder.resourceValues(forKeys: keys).isSymbolicLink == false else {
+            throw Failure.invalidLocation(folder)
+        }
+        return try FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]
+        ).filter { try $0.resourceValues(forKeys: keys).isRegularFile == true }
+    }
+
+    /// Changes whenever a picture's contents might have.
+    struct ImageStamp: Sendable, Equatable {
+        let size: Int?
+        let modifiedAt: Date?
+    }
+
+    func imageStamps() throws -> [String: ImageStamp] {
+        try imageFiles().reduce(into: [:]) { stamps, file in
+            guard Self.isImageName(file.lastPathComponent) else { return }
+            let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            stamps[file.lastPathComponent] = ImageStamp(
+                size: values.fileSize, modifiedAt: values.contentModificationDate)
+        }
+    }
+
+    func imageData(named name: String) throws -> Data {
+        guard let file = try imageFiles().first(where: { $0.lastPathComponent == name }) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return try Data(contentsOf: file, options: .mappedIfSafe)
+    }
+
+    /// Checked before a name from another Mac may become a file here.
+    static func isImageName(_ name: String) -> Bool {
+        !name.hasPrefix(".") && !name.contains("/") && !name.contains("\0") && name.utf8.count < 255
+            && UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true
+    }
+
+    /// A picture replaced goes to the Trash, and one a note here still links is never trashed.
+    func applySyncedImages(_ images: [String: Data], trashing names: Set<String>) throws(Failure) {
+        let folder = imagesDirectory
+        try mappedError(at: folder) {
+            if !images.isEmpty {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            guard FileManager.default.fileExists(atPath: folder.path) else { return }
+            let files = try imageFiles()
+            for (name, data) in images {
+                let file = folder.appending(path: name, directoryHint: .notDirectory)
+                if FileManager.default.fileExists(atPath: file.path) {
+                    guard try Data(contentsOf: file, options: .mappedIfSafe) != data else { continue }
+                    try coordinatedWrite(at: file, options: .forDeleting, trashOperation)
+                }
+                try data.write(to: file, options: .atomic)
+            }
+            _ = trashUnlinked(files.filter { names.contains($0.lastPathComponent) })
+        }
+    }
+
     /// Puts pictures back under their own names, never over one already there.
     func restoreImages(_ images: [String: Data]) throws(Failure) {
         guard !images.isEmpty else { return }
-        let folder = notesDirectory.appending(path: Self.imagesFolder, directoryHint: .isDirectory)
+        let folder = imagesDirectory
         try mappedError(at: folder) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (name, data) in images {

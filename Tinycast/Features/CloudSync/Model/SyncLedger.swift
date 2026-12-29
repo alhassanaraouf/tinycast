@@ -62,7 +62,10 @@ struct SyncLedger: Codable, Equatable, Sendable {
     /// Drops a category, so turning it back on merges again rather than deleting.
     mutating func forget(_ category: SyncCategory) {
         joined.remove(category)
-        if category == .notes { folderIDs[SyncSourceID.notes.rawValue] = nil }
+        if category == .notes {
+            folderIDs[SyncSourceID.notes.rawValue] = nil
+            folderIDs[SyncSourceID.noteImages.rawValue] = nil
+        }
         if category == .snippets { folderIDs[SyncSourceID.snippets.rawValue] = nil }
         entries = entries.filter { $0.value.category != category }
     }
@@ -201,7 +204,9 @@ struct SyncLedger: Codable, Equatable, Sendable {
                 result.syncedSettings.insert(entry.key)
                 return
             }
-            guard let category = entry.category, category.isCounted else { return }
+            // The pane counts notes, not the pictures in them.
+            guard entry.source != .noteImages, let category = entry.category, category.isCounted
+            else { return }
             if entry.version != nil { result.counts[category]?.local += 1 }
             if entry.systemFields != nil, entry.pending != .delete {
                 result.counts[category]?.cloud += 1

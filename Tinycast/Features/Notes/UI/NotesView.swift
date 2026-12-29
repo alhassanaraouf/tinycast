@@ -83,6 +83,7 @@ struct NotesView: View {
                 onFormattingChange: notes.updateFormatting,
                 onReady: notes.editorReady,
                 imageDirectory: notes.imageDirectory,
+                imagesRevision: notes.imagesRevision,
                 onImages: notes.addImages
             )
             if notes.showsFormattingBar {

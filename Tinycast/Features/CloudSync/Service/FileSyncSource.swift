@@ -68,7 +68,7 @@ extension FileSyncSource {
     }
 
     @concurrent
-    private static func folderID(at folder: URL) async -> String? {
+    static func folderID(at folder: URL) async -> String? {
         let url = folder.resolvingSymlinksInPath()
         guard let values = try? url.resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey]),
             let file = values.fileIdentifier

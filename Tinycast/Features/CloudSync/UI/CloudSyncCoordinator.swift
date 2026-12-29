@@ -236,7 +236,7 @@ final class CloudSyncCoordinator {
         }
         for source in overview.cloudSources {
             switch source {
-            case .notes: features.insert(.pane(.notes))
+            case .notes, .noteImages: features.insert(.pane(.notes))
             case .snippets: features.insert(.pane(.snippets))
             case .quicklinks: features.insert(.pane(.quicklinks))
             case .clipboardText, .clipboardImages: features.insert(.pane(.clipboard))
@@ -361,6 +361,12 @@ final class CloudSyncCoordinator {
         let core = core
         let defaultNotes = AppPaths.contentFolder(nil, named: "Notes")
         let aiIsOn = { core.settings.aiEnabled }
+        let notes = NoteSyncSource(store: core.notesStore, syncState: store) { [unowned self, unowned core] in
+            // A missing folder we previously synced must never look like mass deletion.
+            core.settings.notesEnabled && core.settings.notesFolder == nil && syncs(.notes)
+                && core.notesStore.notesDirectory == defaultNotes
+                && !store.state.ledger.hasLocalNotes
+        }
         return [
             devices,
             settingsSource,
@@ -369,12 +375,8 @@ final class CloudSyncCoordinator {
                 favorites: core.favorites, fallbacks: core.fallbacks,
                 entryKeys: { [unowned self] in self.entryKeys }),
             SnippetSyncSource(store: core.snippetsStore, syncState: store),
-            NoteSyncSource(store: core.notesStore, syncState: store) { [unowned self, unowned core] in
-                // A missing folder we previously synced must never look like mass deletion.
-                core.settings.notesEnabled && core.settings.notesFolder == nil && syncs(.notes)
-                    && core.notesStore.notesDirectory == defaultNotes
-                    && !store.state.ledger.hasLocalNotes
-            },
+            notes,
+            NoteImageSyncSource(store: core.notesStore, notes: notes),
             QuicklinkSyncSource(store: core.quicklinks),
             ChatSyncSource(
                 store: core.chatHistory, isActive: aiIsOn, answering: { core.aiChats.answeringIDs }),

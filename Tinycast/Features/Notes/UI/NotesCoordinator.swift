@@ -667,6 +667,7 @@ final class NotesCoordinator {
     }
 
     var imageDirectory: URL { store.notesDirectory }
+    var imagesRevision: Int { store.imagesRevision }
 
     func addImages(_ images: [NotesRepository.ImageSource]) async -> [String] {
         await store.addImages(images)

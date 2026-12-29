@@ -9,6 +9,7 @@ struct NoteEditorView: NSViewRepresentable {
     let onFormattingChange: (NoteEditorInput, NoteFormatting) -> Void
     let onReady: (NoteTextView) -> Void
     var imageDirectory: URL?
+    var imagesRevision = 0
     /// Stores pasted or dropped pictures and returns the destinations to link.
     var onImages: (([NotesRepository.ImageSource]) async -> [String])?
 
@@ -39,10 +40,12 @@ struct NoteEditorView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let imagesChanged = context.coordinator.parent.imagesRevision != imagesRevision
         context.coordinator.parent = self
         context.coordinator.renderer.images.directory = imageDirectory
         context.coordinator.update(input)
         context.coordinator.setRendersMarkdown(rendersMarkdown)
+        if imagesChanged { context.coordinator.renderer.reloadImages() }
     }
 
     @MainActor

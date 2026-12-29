@@ -26,6 +26,8 @@ final class NotesStore {
     private(set) var activeID: NoteID?
     private(set) var source = ""
     private(set) var editorEpoch = 0
+    /// Bumped when sync changes the pictures, which the open note then shows again.
+    private(set) var imagesRevision = 0
     private(set) var isDirty = false
     private(set) var isLoaded = false
     private(set) var searchQuery = ""
@@ -468,6 +470,18 @@ final class NotesStore {
         } else {
             self.summaries = summaries
         }
+        return true
+    }
+
+    func applySyncedImages(_ images: [String: Data], trashing names: Set<String>) async -> Bool {
+        let repository = repository
+        let result = await detached {
+            try repository.applySyncedImages(images, trashing: names)
+        } recover: {
+            repository.imagesDirectory
+        }
+        imagesRevision &+= 1
+        guard case .success = result else { return false }
         return true
     }
 

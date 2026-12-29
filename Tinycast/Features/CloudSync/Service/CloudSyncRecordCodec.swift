@@ -90,6 +90,7 @@ enum CloudSyncRecordCodec {
     private static func payload(of record: CKRecord) -> Data? {
         if let payload = record.encryptedValues[Field.payload] as? Data { return payload }
         guard let url = (record[Field.payloadAsset] as? CKAsset)?.fileURL else { return nil }
-        return try? Data(contentsOf: url)
+        // Mapped, so a batch of pictures never fills memory; it outlives CloudKit's own cleanup.
+        return try? Data(contentsOf: url, options: .mappedIfSafe)
     }
 }

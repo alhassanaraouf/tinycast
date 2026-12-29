@@ -327,10 +327,11 @@ narrowest window, so a resize never lays it out again.
 
 **Trashing a note trashes the pictures only it links**, and Undo puts them back. A picture stays while
 another note names it, or while any other note can't be read. Removing a link leaves its file, since
-undo in the editor may bring the link back. A deletion that arrives through iCloud Sync also leaves
-pictures in place, because a rename on the other Mac can arrive as a deletion first.
-Backups carry the folder and a restore adds what is missing. iCloud Sync does not carry pictures: on another
-Mac the line shows its link.
+undo in the editor may bring the link back. A note's deletion that arrives through iCloud Sync also
+leaves pictures in place, because a rename on the other Mac can arrive as a deletion first.
+Backups carry the folder and a restore adds what is missing. [iCloud
+Sync](icloud-sync.md#invariants) carries each picture as an item of its own. A line shows its link until
+the picture arrives, and `NotesStore.imagesRevision` then makes the open note show it.
 
 ### Editing
 

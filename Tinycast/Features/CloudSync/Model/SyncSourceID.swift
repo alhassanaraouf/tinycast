@@ -3,7 +3,7 @@ import Foundation
 
 /// One kind of synced item; the raw value prefixes every record name, so it never changes.
 enum SyncSourceID: String, CaseIterable, Codable, Sendable {
-    case device, settings, launcherShortcuts, launcherLists, snippets, notes, quicklinks, chats
+    case device, settings, launcherShortcuts, launcherLists, snippets, notes, noteImages, quicklinks, chats
     case chatPresets, quickActions, mcpServers, clipboardText, clipboardImages
 
     /// A device is always shared. Unknown settings and shortcut types stay untouched.
@@ -14,7 +14,7 @@ enum SyncSourceID: String, CaseIterable, Codable, Sendable {
         case .launcherShortcuts: SyncEntryKey.isContentShortcut(key) ? .hotkeysAndAliases : nil
         case .launcherLists: .favoritesAndFallbacks
         case .snippets: .snippets
-        case .notes: .notes
+        case .notes, .noteImages: .notes
         case .quicklinks: .quicklinks
         case .chats: .aiChats
         case .chatPresets, .quickActions: .aiCommands

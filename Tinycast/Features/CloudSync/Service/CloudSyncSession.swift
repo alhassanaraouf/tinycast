@@ -248,7 +248,10 @@ final class CloudSyncSession: CKSyncEngineDelegate {
         }
         store.clearDeferred(superseded)
         if !superseded.isEmpty { onEvent(.ledgerChanged) }
-        for (id, changes) in arrivals where !changes.isEmpty { await apply(changes, to: id) }
+        // In order, so a note is trashed before the pictures only it links.
+        for id in SyncSourceID.allCases {
+            if let changes = arrivals[id], !changes.isEmpty { await apply(changes, to: id) }
+        }
     }
 
     private func apply(_ arrivals: SyncChanges, to id: SyncSourceID) async {
@@ -274,7 +277,10 @@ final class CloudSyncSession: CKSyncEngineDelegate {
     ) async {
         let id = source.id
         var changes = arrivals
-        let identical = Set(changes.upserts.filter { local[$0.key] == SyncVersion.of($0.value) }.keys)
+        let identical = Set(
+            changes.upserts.filter { arrival in
+                local[arrival.key].map { $0 == SyncVersion.of(arrival.value) } == true
+            }.keys)
         changes.upserts = changes.upserts.filter { !identical.contains($0.key) }
         let unrecorded = Set(
             local.keys.filter { store.state.ledger.entry(named: id.recordName(for: $0))?.version == nil })

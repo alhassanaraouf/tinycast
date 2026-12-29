@@ -96,7 +96,10 @@ final class CloudSyncStateStore {
         var arrivals: [String: Arrival] = [:]
         for (name, deferred) in state.deferred where SyncSourceID(recordName: name) == source {
             let payload =
-                deferred.isDeletion ? nil : try? Data(contentsOf: deferredDirectory.appending(path: name))
+                deferred.isDeletion
+                ? nil
+                : try? Data(
+                    contentsOf: deferredDirectory.appending(path: name), options: .mappedIfSafe)
             guard deferred.isDeletion || payload != nil else { continue }
             arrivals[name] = Arrival(key: deferred.key, payload: payload)
         }

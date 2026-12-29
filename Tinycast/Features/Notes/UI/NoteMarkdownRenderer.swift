@@ -51,6 +51,12 @@ final class NoteMarkdownRenderer: NSObject, @MainActor NSTextStorageDelegate {
         imagesDidLoad()
     }
 
+    /// For files that changed on disk under the open note.
+    func reloadImages() {
+        images.removeAll()
+        imagesDidLoad()
+    }
+
     private func imagesDidLoad() {
         guard isEnabled else { return }
         syncSource()

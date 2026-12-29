@@ -108,7 +108,7 @@ enum SyncCategory: String, CaseIterable, Codable, Sendable {
             String(localized: "Credentials stay on each Mac, and a new server asks before it runs.")
         case .dictation:
             String(localized: "The model and microphone stay on each Mac.")
-        case .clipboardImages:
+        case .notes, .clipboardImages:
             String(localized: "Images count toward your iCloud storage.")
         case .hotkeysAndAliases:
             String(
