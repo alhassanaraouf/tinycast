@@ -14,6 +14,8 @@ final class NoteSwitcherWindowController: NSObject, NSWindowDelegate {
 
     func show(under host: NSWindow) {
         let panel = ensurePanel()
+        // A height reported before the panel has its host moves nothing, so it is measured first.
+        panel.contentView?.layoutSubtreeIfNeeded()
         anchor(panel, under: host)
         panel.sharingType = host.sharingType
         if panel.parent !== host {
